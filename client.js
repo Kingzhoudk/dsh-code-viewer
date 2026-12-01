@@ -453,11 +453,12 @@ window.__ModuleLoader__.load({
 .dcv-file.is-active { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-brand-primary); }
 .dcv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dcv-dir.is-changed-dir .dcv-name { color: var(--dsw-alias-state-warn-primary); font-weight: 500; }
-.dcv-dir.is-git-ignored { color: var(--dsw-alias-label-secondary); }
-.dcv-dir.is-git-ignored .dcv-name { opacity: 0.75; }
-.dcv-dir.is-git-ignored .dcv-materialIcon { opacity: 0.55; }
-.dcv-dir.is-git-ignored:hover { color: var(--dsw-alias-label-primary); }
-.dcv-dir.is-git-ignored:hover .dcv-name, .dcv-dir.is-git-ignored:hover .dcv-materialIcon { opacity: 1; }
+.dcv-dir.is-git-ignored { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.dcv-dir.is-git-ignored .dcv-name { opacity: 0.55; }
+.dcv-dir.is-git-ignored .dcv-materialIcon { opacity: 0.35; }
+.dcv-dir.is-git-ignored:hover { color: var(--dsw-alias-label-secondary); }
+.dcv-dir.is-git-ignored:hover .dcv-name { opacity: 0.8; }
+.dcv-dir.is-git-ignored:hover .dcv-materialIcon { opacity: 0.6; }
 .dcv-dirDot { margin-left: auto; font-size: 11px; line-height: 1; color: var(--dsw-alias-state-warn-primary);
   opacity: 0.9; padding-right: 2px; }
 .dcv-mark { margin-left: auto; font-size: 12px; padding: 0 3px; border-radius: 3px; }
