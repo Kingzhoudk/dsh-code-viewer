@@ -51,6 +51,7 @@ window.__ModuleLoader__.load({
       'tree.empty': 'Empty folder',
       'tree.showIgnored': 'Show ignored folders',
       'tree.hideIgnored': 'Hide ignored folders',
+      'tree.gitIgnored': 'Ignored by Git',
       'tree.error': 'Cannot read this folder',
       'action.reload': 'Reload',
       'action.reference': 'Reference this file in the composer',
@@ -236,6 +237,7 @@ window.__ModuleLoader__.load({
       'tree.empty': '空目录',
       'tree.showIgnored': '显示被忽略的目录',
       'tree.hideIgnored': '隐藏被忽略的目录',
+      'tree.gitIgnored': '被 Git 忽略',
       'tree.error': '无法读取该目录',
       'action.reload': '重新加载',
       'action.reference': '把这个文件引用到对话框',
@@ -451,6 +453,11 @@ window.__ModuleLoader__.load({
 .dcv-file.is-active { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-brand-primary); }
 .dcv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dcv-dir.is-changed-dir .dcv-name { color: var(--dsw-alias-state-warn-primary); font-weight: 500; }
+.dcv-dir.is-git-ignored { color: var(--dsw-alias-label-secondary); }
+.dcv-dir.is-git-ignored .dcv-name { opacity: 0.75; }
+.dcv-dir.is-git-ignored .dcv-materialIcon { opacity: 0.55; }
+.dcv-dir.is-git-ignored:hover { color: var(--dsw-alias-label-primary); }
+.dcv-dir.is-git-ignored:hover .dcv-name, .dcv-dir.is-git-ignored:hover .dcv-materialIcon { opacity: 1; }
 .dcv-dirDot { margin-left: auto; font-size: 11px; line-height: 1; color: var(--dsw-alias-state-warn-primary);
   opacity: 0.9; padding-right: 2px; }
 .dcv-mark { margin-left: auto; font-size: 12px; padding: 0 3px; border-radius: 3px; }
@@ -2644,6 +2651,7 @@ window.__ModuleLoader__.load({
         const [searchState, setSearchState] = useState(EMPTY_SEARCH)
         const [palette, setPalette] = useState(null)
         const [fileIndex, setFileIndex] = useState({ status: 'idle', cwd: null, files: [], truncated: false, error: null })
+        const [ignoredDirs, setIgnoredDirs] = useState({ cwd: null, ok: false, dirs: new Set() })
         const editorRef = useRef(null)
         const gutterRef = useRef(null)
         const highlightRef = useRef(null)
@@ -2807,6 +2815,25 @@ window.__ModuleLoader__.load({
           }
         }, [listDirectory])
 
+        /** Directories Git ignores wholesale, for the tree's muted style. */
+        const loadIgnoredDirs = useCallback(async (directory) => {
+          if (typeof directory !== 'string' || directory === '') {
+            setIgnoredDirs({ cwd: null, ok: false, dirs: new Set() })
+            return
+          }
+          try {
+            const data = await apiGet('/ignoredDirs', { path: directory })
+            if (!alive.current) return
+            setIgnoredDirs({
+              cwd: directory,
+              ok: data !== null && data !== undefined && data.ok === true,
+              dirs: new Set(data !== null && data !== undefined && Array.isArray(data.dirs) ? data.dirs : []),
+            })
+          } catch (_noGit) {
+            if (alive.current) setIgnoredDirs({ cwd: directory, ok: false, dirs: new Set() })
+          }
+        }, [])
+
         const loadRepo = useCallback(async (directory) => {
           if (typeof directory !== 'string' || directory === '') { setRepo({ status: 'noWorkspace' }); return }
           setRepo({ status: 'loading' })
@@ -2825,7 +2852,8 @@ window.__ModuleLoader__.load({
           } catch (_noStatus) {
             if (alive.current) setStatusFiles([])
           }
-        }, [])
+          void loadIgnoredDirs(directory)
+        }, [loadIgnoredDirs])
 
         const refreshStatus = useCallback(async (directory) => {
           if (typeof directory !== 'string' || directory === '') return
@@ -2843,10 +2871,11 @@ window.__ModuleLoader__.load({
             if (now - last < 4000) return
             last = now
             void refreshStatus(cwd)
+            void loadIgnoredDirs(cwd)
           }
           window.addEventListener('focus', onFocus)
           return () => { window.removeEventListener('focus', onFocus) }
-        }, [cwd, refreshStatus])
+        }, [cwd, refreshStatus, loadIgnoredDirs])
 
         const loadGraph = useCallback(async (directory) => {
           if (typeof directory !== 'string' || directory === '') { setGraph({ status: 'noWorkspace' }); return }
@@ -2886,6 +2915,7 @@ window.__ModuleLoader__.load({
           setSearchState(EMPTY_SEARCH)
           setPalette(null)
           setFileIndex({ status: 'idle', cwd: null, files: [], truncated: false, error: null })
+          setIgnoredDirs({ cwd: null, ok: false, dirs: new Set() })
           if (typeof cwd !== 'string' || cwd === '') { setRepo({ status: 'noWorkspace' }); return }
           void loadDir('')
           void loadRepo(cwd)
@@ -3381,10 +3411,13 @@ window.__ModuleLoader__.load({
             const full = dirPath === '' ? entry.name : `${dirPath}/${entry.name}`
             if (entry.type === 'directory') {
               const open = expanded[full] === true
+              const gitIgnored = ignoredDirs.cwd === cwd && ignoredDirs.ok && ignoredDirs.dirs.has(full)
               rows.push(h('button', {
                 key: 'd:' + full, type: 'button',
-                className: 'dcv-row dcv-dir' + (changedDirs.has(full) ? ' is-changed-dir' : ''),
-                style: { paddingLeft: 4 + depth * 12 }, title: full,
+                className: 'dcv-row dcv-dir' + (changedDirs.has(full) ? ' is-changed-dir' : '')
+                  + (gitIgnored ? ' is-git-ignored' : ''),
+                style: { paddingLeft: 4 + depth * 12 },
+                title: gitIgnored ? `${full} · ${t('tree.gitIgnored')}` : full,
                 onClick: () => toggleDir(full),
                 onContextMenu: (event) => { openMenu(event, { kind: 'dir', path: full }) },
               }, h(open ? IconChevronDown : IconChevronRight, { size: 13 }), h(MaterialIcon, { name: entry.name, directory: true, expanded: open, size: 16 }), h('span', { className: 'dcv-name' }, entry.name),
@@ -3565,6 +3598,7 @@ window.__ModuleLoader__.load({
             await apiPost(operation, payload, { path: cwd })
             if (typeof dir === 'string') void loadDir(dir)
             void refreshStatus(cwd)
+            void loadIgnoredDirs(cwd)
             setFileIndex(previous => ({ ...previous, status: 'idle', cwd: null }))
             return true
           } catch (failure) {

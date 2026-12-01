@@ -11,12 +11,13 @@
  */
 
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { cp, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import vm from 'node:vm'
 
-import { handle, indexWorkspaceFiles, replaceWorkspace, searchWorkspace } from '../index.js'
+import { handle, ignoredDirsIn, indexWorkspaceFiles, replaceWorkspace, searchWorkspace } from '../index.js'
 
 let failed = 0
 let passed = 0
@@ -209,6 +210,43 @@ try {
     assert.equal(replaced.body.totalReplacements, 1)
   })
 
+  await test('git: only wholly ignored directories are reported', async () => {
+    const repo = await mkdtemp(join(tmpdir(), 'codeide-git-'))
+    const plain = await mkdtemp(join(tmpdir(), 'codeide-plain-'))
+    try {
+      execFileSync('git', ['init', '-q', '.'], { cwd: repo })
+      await mkdir(join(repo, 'ignored-dir', 'nested'), { recursive: true })
+      await mkdir(join(repo, 'kept-dir'), { recursive: true })
+      await mkdir(join(repo, 'untracked-dir'), { recursive: true })
+      await writeFile(join(repo, '.gitignore'), 'ignored-dir/\n')
+      await writeFile(join(repo, 'ignored-dir', 'a.txt'), 'x\n')
+      await writeFile(join(repo, 'ignored-dir', 'nested', 'b.txt'), 'x\n')
+      await writeFile(join(repo, 'kept-dir', 'c.txt'), 'x\n')
+      await writeFile(join(repo, 'untracked-dir', 'd.txt'), 'x\n')
+      execFileSync('git', ['add', '.gitignore', 'kept-dir/c.txt'], { cwd: repo })
+
+      const result = await ignoredDirsIn(repo)
+      assert.equal(result.ok, true)
+      assert.deepEqual(result.dirs, ['ignored-dir'])
+
+      const sub = await ignoredDirsIn(join(repo, 'kept-dir'))
+      assert.equal(sub.ok, true)
+      assert.deepEqual(sub.dirs, [])
+
+      const routed = await dispatch(`/plugins/code-viewer/ignoredDirs?path=${encodeURIComponent(repo)}`)
+      assert.equal(routed.status, 200)
+      assert.deepEqual(routed.body.dirs, ['ignored-dir'])
+
+      const absent = await dispatch(`/plugins/code-viewer/ignoredDirs?path=${encodeURIComponent(plain)}`)
+      assert.equal(absent.status, 200)
+      assert.equal(absent.body.ok, false)
+      assert.equal(absent.body.repo, false)
+    } finally {
+      await rm(repo, { recursive: true, force: true })
+      await rm(plain, { recursive: true, force: true })
+    }
+  })
+
   await test('dispatch: bad input is a 4xx, not a 500', async () => {
     const badRegex = await dispatch(`/plugins/code-viewer/search?path=${encodeURIComponent(base)}&q=%28&regex=1`)
     assert.equal(badRegex.status, 400)
@@ -332,7 +370,7 @@ try {
       const props = {
         t: (key) => key,
         sessionId: 's1',
-        useSessions: (selector) => selector({ byId: {} }),
+        useSessions: (selector) => selector({ byId: { s1: { cwd: '/w' } } }),
         useTabInfo: () => ({ tab: { id: 'tab-1' } }),
         inputActions: {},
       }
@@ -354,6 +392,14 @@ try {
         cursor = 0
         const tree = Panel(props)
         assert.equal(tree.props.className, 'dcv-root')
+        return tree
+      }
+      const countClass = (node, needle) => {
+        if (node === null || typeof node !== 'object') return 0
+        if (Array.isArray(node)) return node.reduce((sum, child) => sum + countClass(child, needle), 0)
+        const className = node.props === undefined || node.props === null ? undefined : node.props.className
+        const own = typeof className === 'string' && className.includes(needle) ? 1 : 0
+        return own + countClass(node.children, needle)
       }
       render(baseStates)
       const editorStates = [...baseStates]
@@ -380,6 +426,16 @@ try {
       commandStates[32] = { mode: 'commands', query: 'save', index: 0 }
       commandStates[33] = { status: 'idle', cwd: null, files: [], truncated: false, error: null }
       render(commandStates)
+      const dirStates = [...baseStates, { cwd: '/w', ok: true, dirs: new Set(['node_modules']) }]
+      dirStates[3] = {
+        '': {
+          status: 'ready', truncated: false,
+          entries: [{ name: 'node_modules', type: 'directory' }, { name: 'src', type: 'directory' }],
+        },
+      }
+      dirStates[11] = true
+      const dirTree = render(dirStates)
+      assert.equal(countClass(dirTree, 'is-git-ignored'), 1)
     } finally {
       globalThis.window = previousWindow
       globalThis.document = previousDocument

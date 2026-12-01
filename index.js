@@ -11,6 +11,7 @@
  *   /plugins/code-viewer/log?path=<abs dir>&limit=<n>     commit graph data
  *   /plugins/code-viewer/commit?path=<abs dir>&hash=<h>   one commit's diff
  *   /plugins/code-viewer/status?path=<abs dir>            working-tree changes
+ *   /plugins/code-viewer/ignoredDirs?path=<abs dir>       directories Git ignores
  *   /plugins/code-viewer/file?path=<abs dir>&rel=<rel>    one image inside that directory
  *   /plugins/code-viewer/asset?name=<name>                vendored browser assets (xterm)
  *   /plugins/code-viewer/stat?path=<abs dir>&rel=<rel>    one file's mtime and size
@@ -506,7 +507,7 @@ async function readStatusTree(dir) {
     const relative = relativePath(root, resolve(dir))
     const files = await readStatus(root)
     if (relative === null) return files
-    const prefix = relative === '' ? '' : `${relative}/`
+    const prefix = offset === '' ? '' : `${offset.split(sep).join('/')}/`
     return files
       .filter((file) => prefix === '' || file.path.startsWith(prefix))
       .map((file) => ({ ...file, path: prefix === '' ? file.path : file.path.slice(prefix.length) }))
@@ -548,6 +549,37 @@ async function readStatusTree(dir) {
     } catch (_childStatus) { /* skip this repository */ }
   }
   return files
+}
+
+/**
+ * Directories Git ignores entirely, relative to `dir`.
+ *
+ * Only whole directories are reported (`!! dir/`), so a tracked directory that
+ * merely contains ignored files stays normal; an untracked (`?? dir/`) directory
+ * is not ignored and is not reported either.
+ */
+async function ignoredDirsIn(dir) {
+  const root = await requireRepository(dir)
+  const offset = relative(root, resolve(dir))
+  if (offset.startsWith('..') || isAbsolute(offset)) return { ok: false, repo: true, dirs: [] }
+  let output
+  try {
+    output = await git(root, ['status', '--porcelain=v1', '-z', '--ignored=matching'])
+  } catch (_statusFailed) {
+    return { ok: false, repo: true, dirs: [] }
+  }
+  const prefix = offset === '' ? '' : `${offset.split(sep).join('/')}/`
+  const dirs = new Set()
+  for (const entry of output.split('\u0000')) {
+    if (entry.length < 4 || entry.slice(0, 2) !== '!!') continue
+    const path = entry.slice(3)
+    if (!path.endsWith('/')) continue
+    const rel = path.slice(0, -1)
+    if (prefix !== '' && !rel.startsWith(prefix)) continue
+    const value = prefix === '' ? rel : rel.slice(prefix.length)
+    if (value !== '') dirs.add(value)
+  }
+  return { ok: true, repo: true, dirs: [...dirs].sort() }
 }
 
 /** A relative path the panel refuses to touch: traversal, `.git` internals, empty segments. */
@@ -1232,6 +1264,17 @@ async function handle(req, res, connection) {
       send(res, 200, { repo, files: await readStatusTree(dir) })
       return
     }
+    if (sub === '/ignoredDirs') {
+      const dir = await requireDirectory(path)
+      let result
+      try {
+        result = await ignoredDirsIn(dir)
+      } catch (_noRepo) {
+        result = { ok: false, repo: false, dirs: [] }
+      }
+      send(res, 200, result)
+      return
+    }
     if (sub === '/file') {
       await sendImage(res, await requireDirectory(path), url.searchParams.get('rel') ?? '')
       return
@@ -1280,7 +1323,7 @@ async function handle(req, res, connection) {
  * Register the panel's read-only Git route for this plugin's lifetime.
  * @param ctx - host root context carrying the browser HTTP carrier.
  */
-export { handle, indexWorkspaceFiles, locateInside, readStatusTree, receiveFileOperation, receiveWrite, replaceWorkspace, searchWorkspace, sendAsset, sendFileDiff, sendImage, sendStat }
+export { handle, ignoredDirsIn, indexWorkspaceFiles, locateInside, readStatusTree, receiveFileOperation, receiveWrite, replaceWorkspace, searchWorkspace, sendAsset, sendFileDiff, sendImage, sendStat }
 
 export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({

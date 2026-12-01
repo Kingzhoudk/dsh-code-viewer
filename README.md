@@ -20,7 +20,7 @@
 - **多标签编辑（预览 / 固定）**：文件树单击是**预览**——只占用同一个预览标签位，再点别的文件就替换，不会越点越多（标签名用斜体标出）；双击才把它**固定**成常驻标签。在预览标签里打字、或双击标签本身，也会固定。标签条可切换、关闭（含中键）与批量保存/关闭；右键标签（或标签栏空白处）有「关闭 / 关闭其它标签 / 关闭右侧标签 / 关闭左侧标签」，预览标签另可「固定」。切换标签前先落盘，未保存且有冲突时先确认放弃；切回标签会恢复滚动位置与选区。
 - **全工作区搜索与替换**：新增「搜索」页，支持字面/正则、区分大小写、整词与包含 glob；结果按文件分组，点结果打开文件并定位到行；「全部替换」与单文件替换都先确认，服务端逐文件校验（仅工作区内普通文本、≤ 2 MB、跳过二进制、拒 `.git`，最多 200 文件 / 5000 处）。
 - **快速打开与命令面板**：`Ctrl+P` 按名字模糊查找工作区文件（支持 `路径:行号` 直接跳行，输入 `>` 切到命令模式），`Ctrl+Shift+P` 打开命令面板，`Ctrl+Shift+F` 打开搜索页；这些键只在面板获得焦点时生效，嵌在面板里的终端仍把按键交给 shell。
-- **左侧文件树**：按工作区根目录懒加载（`remote.workspaceFiles.list`），默认隐藏 `.git`、`node_modules`、`dist` 等目录，可用标题栏的漏斗按钮显示；已修改/新增/删除/未跟踪文件带 `M`/`A`/`D`/`U` 角标。
+- **左侧文件树**：按工作区根目录懒加载（`remote.workspaceFiles.list`），默认隐藏 `.git`、`node_modules`、`dist` 等目录，可用标题栏的漏斗按钮显示；已修改/新增/删除/未跟踪文件带 `M`/`A`/`D`/`U` 角标。被 `.gitignore` **整体忽略**的目录显示为浅灰（目录名、图标、折叠箭头一起变淡，悬停恢复），新建但尚未 `git add` 的未跟踪目录保持原色。
 - **右侧文件内容**：`remote.workspaceFiles.read` 按行分页读取（一次最多 3,000 行，超出提示截断），带行号、横向滚动与轻量语法着色；标题前显示该文件的 Material 图标。
 - **语言渲染细化**：
   - **Python**：三引号字符串（docstring）跨行着色、装饰器 `@name`、`f"…"`/`rb'…'` 前缀字符串、`self`/`cls`/内置函数与异常名单独着色；
@@ -53,7 +53,7 @@ https://github.com/material-extensions/vscode-material-icon-theme）的官方素
 
 | 半边 | 文件 | 职责 |
 |---|---|---|
-| Host | `index.js` | `/plugins/code-viewer` 路由：`/repo`、`/log`、`/commit`、`/status`、`/stat`、`/search`、`/files`、`POST /replace`、`POST /write`、`POST /mkdir`、`POST /touch`、`POST /rename`、`POST /delete`、`POST /copy`、`POST /reveal`、`/file`（图片）、`/asset`（xterm） |
+| Host | `index.js` | `/plugins/code-viewer` 路由：`/repo`、`/log`、`/commit`、`/status`、`/ignoredDirs`、`/stat`、`/search`、`/files`、`POST /replace`、`POST /write`、`POST /mkdir`、`POST /touch`、`POST /rename`、`POST /delete`、`POST /copy`、`POST /reveal`、`/file`（图片）、`/asset`（xterm） |
 | Client | `client.js` | 右侧栏 tab 类型 + 面板 UI + 快捷键 + 引用桥接 |
 
 读取文件内容走 Harness 自带、按会话授权的 `remote.workspaceFiles`；仓库历史、图片、xterm 资产和保存走 `index.js` 的路由。保存接口有独立的路径校验与大小上限。
@@ -91,7 +91,7 @@ bundle；开发时可改用 `dsh plugin add link:<本仓库绝对路径>` 安装
 node scripts/selftest.mjs
 ```
 
-覆盖 `/search`、`/files`、`/replace` 的 helper 与 HTTP 分发（临时工作区夹具，含忽略目录、二进制与超大文件），并以桩模块加载器渲染面板的编辑器/搜索/命令面板几个主要状态。
+覆盖 `/search`、`/files`、`/replace`、`/ignoredDirs` 的 helper 与 HTTP 分发（临时工作区夹具，含忽略目录、二进制与超大文件，以及临时 Git 仓库的忽略目录判定），并以桩模块加载器渲染面板的编辑器/搜索/命令面板/被忽略目录几个主要状态。
 
 ## 已知边界
 
