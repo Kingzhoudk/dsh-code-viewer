@@ -477,6 +477,12 @@ window.__ModuleLoader__.load({
 .dcv-file.is-renamed .dcv-name { color: var(--dsw-alias-state-idle-primary); }
 .dcv-file.is-active, .dcv-file.is-active.is-changed { background: var(--dsw-alias-bg-layer-2); }
 .dcv-file.is-active .dcv-name { color: var(--dsw-alias-brand-primary); text-decoration: none; font-weight: 600; }
+.dcv-file.is-git-ignored:not(.is-active) { background: transparent;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.dcv-file.is-git-ignored:not(.is-active) .dcv-name { color: inherit; opacity: 0.55; font-weight: 400; }
+.dcv-file.is-git-ignored:not(.is-active) .dcv-materialIcon { opacity: 0.35; }
+.dcv-file.is-git-ignored:not(.is-active):hover .dcv-name { opacity: 0.8; }
+.dcv-file.is-git-ignored:not(.is-active):hover .dcv-materialIcon { opacity: 0.6; }
 .dcv-treeNote { padding: 4px 8px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
 .dcv-treeError { padding: 3px 8px; color: var(--dsw-alias-state-error-primary); font-size: 13px; }
 .dcv-treeErrorText { line-height: 18px; }
@@ -2652,7 +2658,7 @@ window.__ModuleLoader__.load({
         const [searchState, setSearchState] = useState(EMPTY_SEARCH)
         const [palette, setPalette] = useState(null)
         const [fileIndex, setFileIndex] = useState({ status: 'idle', cwd: null, files: [], truncated: false, error: null })
-        const [ignoredDirs, setIgnoredDirs] = useState({ cwd: null, ok: false, dirs: new Set() })
+        const [ignoredPaths, setIgnoredPaths] = useState({ cwd: null, ok: false, dirs: new Set(), files: new Set() })
         const editorRef = useRef(null)
         const gutterRef = useRef(null)
         const highlightRef = useRef(null)
@@ -2817,21 +2823,22 @@ window.__ModuleLoader__.load({
         }, [listDirectory])
 
         /** Directories Git ignores wholesale, for the tree's muted style. */
-        const loadIgnoredDirs = useCallback(async (directory) => {
+        const loadIgnoredPaths = useCallback(async (directory) => {
           if (typeof directory !== 'string' || directory === '') {
-            setIgnoredDirs({ cwd: null, ok: false, dirs: new Set() })
+            setIgnoredPaths({ cwd: null, ok: false, dirs: new Set(), files: new Set() })
             return
           }
           try {
-            const data = await apiGet('/ignoredDirs', { path: directory })
+            const data = await apiGet('/ignoredPaths', { path: directory })
             if (!alive.current) return
-            setIgnoredDirs({
+            setIgnoredPaths({
               cwd: directory,
               ok: data !== null && data !== undefined && data.ok === true,
               dirs: new Set(data !== null && data !== undefined && Array.isArray(data.dirs) ? data.dirs : []),
+              files: new Set(data !== null && data !== undefined && Array.isArray(data.files) ? data.files : []),
             })
           } catch (_noGit) {
-            if (alive.current) setIgnoredDirs({ cwd: directory, ok: false, dirs: new Set() })
+            if (alive.current) setIgnoredPaths({ cwd: directory, ok: false, dirs: new Set(), files: new Set() })
           }
         }, [])
 
@@ -2853,8 +2860,8 @@ window.__ModuleLoader__.load({
           } catch (_noStatus) {
             if (alive.current) setStatusFiles([])
           }
-          void loadIgnoredDirs(directory)
-        }, [loadIgnoredDirs])
+          void loadIgnoredPaths(directory)
+        }, [loadIgnoredPaths])
 
         const refreshStatus = useCallback(async (directory) => {
           if (typeof directory !== 'string' || directory === '') return
@@ -2872,11 +2879,11 @@ window.__ModuleLoader__.load({
             if (now - last < 4000) return
             last = now
             void refreshStatus(cwd)
-            void loadIgnoredDirs(cwd)
+            void loadIgnoredPaths(cwd)
           }
           window.addEventListener('focus', onFocus)
           return () => { window.removeEventListener('focus', onFocus) }
-        }, [cwd, refreshStatus, loadIgnoredDirs])
+        }, [cwd, refreshStatus, loadIgnoredPaths])
 
         const loadGraph = useCallback(async (directory) => {
           if (typeof directory !== 'string' || directory === '') { setGraph({ status: 'noWorkspace' }); return }
@@ -2916,7 +2923,7 @@ window.__ModuleLoader__.load({
           setSearchState(EMPTY_SEARCH)
           setPalette(null)
           setFileIndex({ status: 'idle', cwd: null, files: [], truncated: false, error: null })
-          setIgnoredDirs({ cwd: null, ok: false, dirs: new Set() })
+          setIgnoredPaths({ cwd: null, ok: false, dirs: new Set(), files: new Set() })
           if (typeof cwd !== 'string' || cwd === '') { setRepo({ status: 'noWorkspace' }); return }
           void loadDir('')
           void loadRepo(cwd)
@@ -3385,6 +3392,19 @@ window.__ModuleLoader__.load({
           [commit],
         )
 
+        /** Whether a tree path is ignored by Git, itself or under an ignored folder. */
+        const isGitIgnoredPath = (path, isDirectory) => {
+          if (ignoredPaths.cwd !== cwd || ignoredPaths.ok !== true) return false
+          if (isDirectory ? ignoredPaths.dirs.has(path) : ignoredPaths.files.has(path)) return true
+          let current = path
+          for (;;) {
+            const cut = current.lastIndexOf('/')
+            if (cut === -1) return false
+            current = current.slice(0, cut)
+            if (ignoredPaths.dirs.has(current)) return true
+          }
+        }
+
         function renderTree(dirPath, depth) {
           const node = dirs[dirPath]
           if (node === undefined) return null
@@ -3412,7 +3432,7 @@ window.__ModuleLoader__.load({
             const full = dirPath === '' ? entry.name : `${dirPath}/${entry.name}`
             if (entry.type === 'directory') {
               const open = expanded[full] === true
-              const gitIgnored = ignoredDirs.cwd === cwd && ignoredDirs.ok && ignoredDirs.dirs.has(full)
+              const gitIgnored = isGitIgnoredPath(full, true)
               rows.push(h('button', {
                 key: 'd:' + full, type: 'button',
                 className: 'dcv-row dcv-dir' + (changedDirs.has(full) ? ' is-changed-dir' : '')
@@ -3427,10 +3447,13 @@ window.__ModuleLoader__.load({
             } else {
               const active = selected !== null && selected.path === full
               const mark = markOf(full)
+              const gitIgnored = isGitIgnoredPath(full, false)
               rows.push(h('button', {
                 key: 'f:' + full, type: 'button',
-                className: 'dcv-row dcv-file' + (mark === null ? '' : ` is-changed is-${mark.cls}`) + (active ? ' is-active' : ''),
-                style: { paddingLeft: 18 + depth * 12 }, title: full,
+                className: 'dcv-row dcv-file' + (mark === null ? '' : ` is-changed is-${mark.cls}`)
+                  + (active ? ' is-active' : '') + (gitIgnored ? ' is-git-ignored' : ''),
+                style: { paddingLeft: 18 + depth * 12 },
+                title: gitIgnored ? `${full} · ${t('tree.gitIgnored')}` : full,
                 onClick: () => { void openFile(full, { preview: true }) },
                 onDoubleClick: () => { void openFile(full) },
                 onContextMenu: (event) => { openMenu(event, { kind: 'file', path: full }) },
@@ -3599,7 +3622,7 @@ window.__ModuleLoader__.load({
             await apiPost(operation, payload, { path: cwd })
             if (typeof dir === 'string') void loadDir(dir)
             void refreshStatus(cwd)
-            void loadIgnoredDirs(cwd)
+            void loadIgnoredPaths(cwd)
             setFileIndex(previous => ({ ...previous, status: 'idle', cwd: null }))
             return true
           } catch (failure) {

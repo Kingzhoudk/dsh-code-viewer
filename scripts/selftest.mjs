@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import vm from 'node:vm'
 
-import { handle, ignoredDirsIn, indexWorkspaceFiles, replaceWorkspace, searchWorkspace } from '../index.js'
+import { handle, ignoredPathsIn, indexWorkspaceFiles, replaceWorkspace, searchWorkspace } from '../index.js'
 
 let failed = 0
 let passed = 0
@@ -210,7 +210,7 @@ try {
     assert.equal(replaced.body.totalReplacements, 1)
   })
 
-  await test('git: only wholly ignored directories are reported', async () => {
+  await test('git: only ignored directories and files are reported', async () => {
     const repo = await mkdtemp(join(tmpdir(), 'codeide-git-'))
     const plain = await mkdtemp(join(tmpdir(), 'codeide-plain-'))
     try {
@@ -218,26 +218,30 @@ try {
       await mkdir(join(repo, 'ignored-dir', 'nested'), { recursive: true })
       await mkdir(join(repo, 'kept-dir'), { recursive: true })
       await mkdir(join(repo, 'untracked-dir'), { recursive: true })
-      await writeFile(join(repo, '.gitignore'), 'ignored-dir/\n')
+      await writeFile(join(repo, '.gitignore'), 'ignored-dir/\nignored.log\n')
       await writeFile(join(repo, 'ignored-dir', 'a.txt'), 'x\n')
       await writeFile(join(repo, 'ignored-dir', 'nested', 'b.txt'), 'x\n')
       await writeFile(join(repo, 'kept-dir', 'c.txt'), 'x\n')
+      await writeFile(join(repo, 'ignored.log'), 'log\n')
       await writeFile(join(repo, 'untracked-dir', 'd.txt'), 'x\n')
       execFileSync('git', ['add', '.gitignore', 'kept-dir/c.txt'], { cwd: repo })
 
-      const result = await ignoredDirsIn(repo)
+      const result = await ignoredPathsIn(repo)
       assert.equal(result.ok, true)
       assert.deepEqual(result.dirs, ['ignored-dir'])
+      assert.deepEqual(result.files, ['ignored.log'])
 
-      const sub = await ignoredDirsIn(join(repo, 'kept-dir'))
+      const sub = await ignoredPathsIn(join(repo, 'kept-dir'))
       assert.equal(sub.ok, true)
       assert.deepEqual(sub.dirs, [])
+      assert.deepEqual(sub.files, [])
 
-      const routed = await dispatch(`/plugins/code-viewer/ignoredDirs?path=${encodeURIComponent(repo)}`)
+      const routed = await dispatch(`/plugins/code-viewer/ignoredPaths?path=${encodeURIComponent(repo)}`)
       assert.equal(routed.status, 200)
       assert.deepEqual(routed.body.dirs, ['ignored-dir'])
+      assert.deepEqual(routed.body.files, ['ignored.log'])
 
-      const absent = await dispatch(`/plugins/code-viewer/ignoredDirs?path=${encodeURIComponent(plain)}`)
+      const absent = await dispatch(`/plugins/code-viewer/ignoredPaths?path=${encodeURIComponent(plain)}`)
       assert.equal(absent.status, 200)
       assert.equal(absent.body.ok, false)
       assert.equal(absent.body.repo, false)
@@ -426,16 +430,20 @@ try {
       commandStates[32] = { mode: 'commands', query: 'save', index: 0 }
       commandStates[33] = { status: 'idle', cwd: null, files: [], truncated: false, error: null }
       render(commandStates)
-      const dirStates = [...baseStates, { cwd: '/w', ok: true, dirs: new Set(['node_modules']) }]
+      const dirStates = [...baseStates, { cwd: '/w', ok: true, dirs: new Set(['node_modules']), files: new Set(['debug.log']) }]
       dirStates[3] = {
         '': {
           status: 'ready', truncated: false,
-          entries: [{ name: 'node_modules', type: 'directory' }, { name: 'src', type: 'directory' }],
+          entries: [
+            { name: 'node_modules', type: 'directory' },
+            { name: 'src', type: 'directory' },
+            { name: 'debug.log', type: 'file' },
+          ],
         },
       }
       dirStates[11] = true
       const dirTree = render(dirStates)
-      assert.equal(countClass(dirTree, 'is-git-ignored'), 1)
+      assert.equal(countClass(dirTree, 'is-git-ignored'), 2)
     } finally {
       globalThis.window = previousWindow
       globalThis.document = previousDocument
