@@ -65,11 +65,11 @@ https://github.com/material-extensions/vscode-material-icon-theme）的官方素
 - 保存：`POST /write` 只写**已存在的普通文本文件**；路径必须解析在工作区内（含软链 realpath 校验）、拒绝 `.git/` 内部；body 上限 8 MiB；带 `baseMtime` 时与磁盘 mtime 不一致返回 409，不会静默覆盖。不新建、不删除文件。
 - 提交 hash 用 `^[0-9a-f]{4,40}$` 校验，避免参数注入；目录必须存在且为绝对路径。
 - Git 子进程禁用交互提示、hooks、可选索引写入与惰性拉取，单命令 8 秒超时、8 MiB 输出上限、`LC_ALL=C`。
-- 路由先过 DSH 的 connection 访问检查（`ctx.connection.requestRejection`，与 `/api` 同一套 Host／DNS-rebinding 与 Origin 校验加浏览器凭据认证）：未认证返回 401、不受信 Host 或跨站请求返回 403，且这项检查在方法判定与任何文件、Git 访问之前执行；没有 connection 服务时路由直接拒绝（401），不会失去保护地继续服务。
+- 路由本身以 `required` 认证注册在 DSH web server 上（未认证返回 401、不受信 Host 或跨站请求返回 403，与 `/api` 同一套校验）；旧版 DSH 的 `connection.requestRejection` 可用时还会在方法判定与任何文件、Git 访问之前再执行一次同一检查。新版 DSH 0.3 把 Host/Origin 校验移到 `webserver/authorize`、connection 服务不再提供 `requestRejection` 时，依赖 web server 的路由准入继续保护，不会被当作匿名接口。
 
 ## 安装
 
-需要 DSH `>=0.2.2-rc.1 <0.3.0`。从 GitHub 安装：
+需要 DSH `>=0.2.2-rc.1 <0.3.0 || >=0.3.0-rc.1 <0.4.0`（已验证 0.2.2 与 0.3.0-rc.3；0.3 起内嵌终端组件需宿主导出，未导出时回退到自带终端标签按钮）。从 GitHub 安装：
 
 ```sh
 dsh plugin add github:Kingzhoudk/dsh-code-viewer
