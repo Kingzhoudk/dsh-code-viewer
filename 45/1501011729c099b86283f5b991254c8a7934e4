@@ -1,0 +1,16 @@
+README.md
+  h_2fac54bf27bfb1 68,72
+package.json
+  h_2fac54bf27bfb1 3,10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "451501011729c099b86283f5b991254c8a7934e4",
+  "prompts": {},
+  "humans": {
+    "h_2fac54bf27bfb1": {
+      "author": "DingkunZhou <35418703+Kingzhoudk@users.noreply.github.com>"
+    }
+  }
+}
