@@ -464,6 +464,75 @@ try {
       dirStates[11] = true
       const dirTree = render(dirStates)
       assert.equal(countClass(dirTree, 'is-git-ignored'), 2)
+
+      const collect = (node, predicate, out = []) => {
+        if (node === null || node === undefined || typeof node !== 'object') return out
+        if (Array.isArray(node)) { for (const child of node) collect(child, predicate, out); return out }
+        if (predicate(node)) out.push(node)
+        collect(node.children, predicate, out)
+        return out
+      }
+      const rowElements = (tree) => collect(tree, node => typeof node.props?.className === 'string'
+        && node.props.className.split(' ').includes('dcv-row'))
+      const treeStates = [...baseStates]
+      treeStates[2] = { '': true, src: true }
+      treeStates[3] = {
+        '': {
+          status: 'ready', truncated: false,
+          entries: [{ name: 'src', type: 'directory' }, { name: 'a.txt', type: 'file' }],
+        },
+        src: {
+          status: 'ready', truncated: false,
+          entries: [{ name: 'a.js', type: 'file' }, { name: 'z.js', type: 'file' }],
+        },
+      }
+
+      // New entries edit in place inside their folder, not in a strip above the tree.
+      const newStates = [...treeStates]
+      newStates[26] = { mode: 'new-file', parent: 'src', value: '', isDir: false }
+      const newRows = rowElements(render(newStates))
+      const newInlineIndex = newRows.findIndex(row => row.props.className.includes('dcv-inlineRow'))
+      assert.ok(newInlineIndex > 0, 'new-entry field is inside the tree')
+      assert.ok(newRows[newInlineIndex - 1].props.className.includes('dcv-dir'), 'new-entry field follows its folder row')
+      assert.equal(newRows[newInlineIndex].props.style.paddingLeft, 18 + 12, 'new file aligns under src')
+      assert.equal(newRows[newInlineIndex].children.includes(null), true)
+
+      // Rename replaces the entry row at the same depth.
+      const renameStates = [...treeStates]
+      renameStates[26] = { mode: 'rename', parent: 'src', from: 'src/a.js', value: 'a.js', isDir: false }
+      const renameRows = rowElements(render(renameStates))
+      const renameInlineIndex = renameRows.findIndex(row => row.props.className.includes('dcv-inlineRow'))
+      assert.ok(renameInlineIndex > 0, 'rename field is inside the tree')
+      assert.ok(renameRows[renameInlineIndex - 1].props.className.includes('dcv-dir'), 'rename field sits after its folder row')
+      assert.equal(renameRows[renameInlineIndex].props.style.paddingLeft, 18 + 12, 'rename aligns with sibling files')
+      assert.equal(renameRows.filter(row => row.props.className.includes('dcv-file') && !row.props.className.includes('dcv-inlineRow')).length, 2,
+        'a.js is replaced in place, not duplicated')
+
+      // Directory references use the composer's folder grammar and chip appearance.
+      let captured = null
+      pluginCtx.sessions.binding = () => ({
+        ctx: {
+          get: () => undefined,
+          bail: (_ctx, _event, request) => { captured = request; return true },
+        },
+      })
+      props.inputActions = { captureInsertion: () => ({ from: 0, to: 0 }), insertText: () => true }
+      const menuFor = (path) => {
+        const menuStates = [...baseStates]
+        menuStates[25] = { x: 12, y: 12, kind: 'dir', path }
+        const menuTree = render(menuStates)
+        const item = collect(menuTree, node => node.props?.role === 'menuitem'
+          && node.children?.[0]?.children?.[0] === 'menu.reference')[0]
+        assert.ok(item, 'directory menu has a reference item')
+        item.props.onClick()
+        return captured.reference
+      }
+      assert.deepEqual(menuFor('src'), {
+        source: 'reference', ref: '@src/', label: 'src/', appearance: 'folder', clipboardText: '@src/',
+      })
+      assert.deepEqual(menuFor('a b'), {
+        source: 'reference', ref: '@"a b/"', label: 'a b/', appearance: 'folder', clipboardText: '@"a b/"',
+      })
     } finally {
       globalThis.window = previousWindow
       globalThis.document = previousDocument

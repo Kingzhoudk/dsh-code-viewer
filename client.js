@@ -127,6 +127,7 @@ window.__ModuleLoader__.load({
       'commit.noText': 'No textual changes to show',
       'commit.selectFile': 'Select a changed file to compare it',
       'notice.referenced': 'File referenced in the composer',
+      'notice.referencedDir': 'Folder referenced in the composer',
       'notice.noReference': 'Select a file first',
       'notice.noInput': 'The composer is not available',
       'notice.failed': 'Could not insert the reference',
@@ -300,6 +301,7 @@ window.__ModuleLoader__.load({
       'commit.noText': '没有可显示的文本改动',
       'commit.selectFile': '选择一个改动文件查看对比',
       'notice.referenced': '已把文件引用插入对话框',
+      'notice.referencedDir': '已把目录引用插入对话框',
       'notice.noReference': '请先选择一个文件',
       'notice.noInput': '对话框当前不可用',
       'notice.failed': '插入引用失败',
@@ -636,11 +638,12 @@ window.__ModuleLoader__.load({
 .dcv-menuItem.is-danger { color: var(--dsw-alias-state-error-primary); }
 .dcv-menuItem.is-disabled { opacity: 0.45; cursor: default; }
 .dcv-menuSep { height: 1px; margin: 4px 6px; background: var(--dsw-alias-border-l1); }
-.dcv-inlineEdit { display: flex; align-items: center; gap: 6px; padding: 3px 8px; }
-.dcv-inlineLabel { font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.dcv-inlineRow { cursor: default; }
+.dcv-inlineRow:hover { background: var(--dsw-alias-bg-layer-2); }
+.dcv-inlineChevron { flex: 0 0 13px; width: 13px; height: 13px; }
 .dcv-inlineInput { flex: 1 1 auto; min-width: 0; border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 4px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
-  font-family: ${MONO}; font-size: 13px; padding: 2px 5px; outline: none; }
+  font-family: ${MONO}; font-size: 13px; padding: 1px 5px; outline: none; }
 .dcv-resizer { flex: 0 0 auto; background: transparent; position: relative; z-index: 3;
   transition: background-color 120ms ease; }
 .dcv-resizer:hover, .dcv-resizer:active { background: var(--dsw-alias-brand-primary); opacity: 0.45; }
@@ -846,6 +849,12 @@ window.__ModuleLoader__.load({
     /** `@path`, or `@"path with spaces"` — the composer's own mention grammar. */
     function mentionFor(path) {
       return /[\s"]/u.test(path) ? `@"${path}"` : `@${path}`
+    }
+
+    /** `@dir/` or `@"dir with spaces/"` — the composer's directory mention grammar. */
+    function directoryMention(path) {
+      const withSlash = `${String(path).replace(/[\\/]+$/u, '')}/`
+      return /[\s"]/u.test(withSlash) ? `@"${withSlash}"` : `@${withSlash}`
     }
 
     /** `@path` or `@path:12` / `@path:12-20` when an editor selection covers lines. */
@@ -2176,21 +2185,24 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** Insert an `@file` reference chip at the composer caret; plain text if no chip listener. */
-      function insertReference(sessionId, inputActions, relPath, range) {
+      /** Insert an `@file` / `@dir/` reference chip at the composer caret; plain text if no chip listener. */
+      function insertReference(sessionId, inputActions, relPath, range, directory) {
         if (typeof relPath !== 'string' || relPath === '') return { ok: false, reason: 'no-file' }
         if (inputActions === undefined || inputActions === null || typeof inputActions.captureInsertion !== 'function') {
           return { ok: false, reason: 'no-input' }
         }
-        const mention = referenceMention(relPath, range)
+        const isDir = directory === true
+        const mention = isDir ? directoryMention(relPath) : referenceMention(relPath, range)
         const reference = {
           source: 'reference',
           // The chip points at the real path; the draft text carries the range.
-          ref: mentionFor(relPath),
-          label: range === null || range === undefined
-            ? baseName(relPath)
-            : `${baseName(relPath)}${range.first === range.last ? `:${range.first}` : `:${range.first}-${range.last}`}`,
-          appearance: 'file',
+          ref: isDir ? mention : mentionFor(relPath),
+          label: isDir
+            ? `${baseName(relPath)}/`
+            : (range === null || range === undefined
+              ? baseName(relPath)
+              : `${baseName(relPath)}${range.first === range.last ? `:${range.first}` : `:${range.first}-${range.last}`}`),
+          appearance: isDir ? 'folder' : 'file',
           clipboardText: mention,
         }
         let result
@@ -2994,8 +3006,11 @@ window.__ModuleLoader__.load({
         const toggleDir = useCallback((path) => {
           const open = expanded[path] === true
           setExpanded(previous => ({ ...previous, [path]: !open }))
+          if (inlineEdit !== null && (inlineEdit.mode === 'rename' ? inlineEdit.from === path : inlineEdit.parent === path)) {
+            setInlineEdit(null)
+          }
           if (!open && dirs[path] === undefined) void loadDir(path)
-        }, [expanded, dirs, loadDir])
+        }, [expanded, dirs, loadDir, inlineEdit])
 
         const referencedNow = useCallback(() => {
           const result = insertReference(sessionId, inputActions, stateRef.current.path, selectionRange())
@@ -3154,26 +3169,34 @@ window.__ModuleLoader__.load({
               }, t('action.retry')))
           }
           const entries = node.entries.filter(entry => showIgnored || !IGNORED.has(entry.name))
-          if (entries.length === 0) {
-            return h('div', { key: 'n:' + dirPath, className: 'dcv-treeNote', style: { paddingLeft: 8 + depth * 12 } }, t('tree.empty'))
-          }
           const rows = []
+          // A new entry's field lives directly inside the folder it will join.
+          if (inlineEdit !== null && inlineEdit.mode !== 'rename' && inlineEdit.parent === dirPath) {
+            rows.push(renderInlineRow(inlineEdit, depth))
+          }
           for (const entry of entries) {
             const full = dirPath === '' ? entry.name : `${dirPath}/${entry.name}`
+            const renaming = inlineEdit !== null && inlineEdit.mode === 'rename' && inlineEdit.from === full
             if (entry.type === 'directory') {
               const open = expanded[full] === true
               const gitIgnored = isGitIgnoredPath(full, true)
-              rows.push(h('button', {
-                key: 'd:' + full, type: 'button',
-                className: 'dcv-row dcv-dir' + (changedDirs.has(full) ? ' is-changed-dir' : '')
-                  + (gitIgnored ? ' is-git-ignored' : ''),
-                style: { paddingLeft: 4 + depth * 12 },
-                title: gitIgnored ? `${full} · ${t('tree.gitIgnored')}` : full,
-                onClick: () => toggleDir(full),
-                onContextMenu: (event) => { openMenu(event, { kind: 'dir', path: full }) },
-              }, h(open ? IconChevronDown : IconChevronRight, { size: 13 }), h(MaterialIcon, { name: entry.name, directory: true, expanded: open, size: 16 }), h('span', { className: 'dcv-name' }, entry.name),
-              changedDirs.has(full) ? h('span', { className: 'dcv-dirDot', title: t('git.containsChanges') }, '\u25cf') : null))
+              if (renaming) {
+                rows.push(renderInlineRow(inlineEdit, depth))
+              } else {
+                rows.push(h('button', {
+                  key: 'd:' + full, type: 'button',
+                  className: 'dcv-row dcv-dir' + (changedDirs.has(full) ? ' is-changed-dir' : '')
+                    + (gitIgnored ? ' is-git-ignored' : ''),
+                  style: { paddingLeft: 4 + depth * 12 },
+                  title: gitIgnored ? `${full} · ${t('tree.gitIgnored')}` : full,
+                  onClick: () => toggleDir(full),
+                  onContextMenu: (event) => { openMenu(event, { kind: 'dir', path: full }) },
+                }, h(open ? IconChevronDown : IconChevronRight, { size: 13 }), h(MaterialIcon, { name: entry.name, directory: true, expanded: open, size: 16 }), h('span', { className: 'dcv-name' }, entry.name),
+                changedDirs.has(full) ? h('span', { className: 'dcv-dirDot', title: t('git.containsChanges') }, '\u25cf') : null))
+              }
               if (open) rows.push(renderTree(full, depth + 1))
+            } else if (renaming) {
+              rows.push(renderInlineRow(inlineEdit, depth))
             } else {
               const active = selected !== null && selected.path === full
               const mark = markOf(full)
@@ -3190,6 +3213,9 @@ window.__ModuleLoader__.load({
               }, h(MaterialIcon, { name: entry.name, size: 16 }), h('span', { className: 'dcv-name' }, entry.name),
               mark === null ? null : h('span', { className: `dcv-mark dcv-mark-${mark.cls}`, title: mark.label }, mark.letter)))
             }
+          }
+          if (rows.length === 0) {
+            return h('div', { key: 'n:' + dirPath, className: 'dcv-treeNote', style: { paddingLeft: 8 + depth * 12 } }, t('tree.empty'))
           }
           return rows
         }
@@ -3434,9 +3460,11 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const referenceNow = (range) => {
-          const result = insertReference(sessionId, inputActions, stateRef.current.path, range)
-          if (result.ok) flash(t('notice.referenced'))
+        const referenceNow = (range, targetPath, directory) => {
+          const path = typeof targetPath === 'string' && targetPath !== '' ? targetPath : stateRef.current.path
+          const isDir = directory === true
+          const result = insertReference(sessionId, inputActions, path, range, isDir)
+          if (result.ok) flash(t(isDir ? 'notice.referencedDir' : 'notice.referenced'))
           else if (result.reason === 'no-file') flash(t('notice.noReference'))
           else if (result.reason === 'no-input') flash(t('notice.noInput'))
           else flash(t('notice.failed'))
@@ -3506,18 +3534,23 @@ window.__ModuleLoader__.load({
           const isDir = entry.kind === 'dir'
           const isRoot = entry.kind === 'root'
           const dir = isRoot ? '' : (isDir ? entry.path : parentOfPath(entry.path))
-          push('new-file', t('menu.newFile'), () => { setInlineEdit({ mode: 'new-file', parent: dir, value: '' }) })
-          push('new-folder', t('menu.newFolder'), () => { setInlineEdit({ mode: 'new-dir', parent: dir, value: '' }) })
+          push('new-file', t('menu.newFile'), () => { beginInlineEdit({ mode: 'new-file', parent: dir, value: '', isDir: false }) })
+          push('new-folder', t('menu.newFolder'), () => { beginInlineEdit({ mode: 'new-dir', parent: dir, value: '', isDir: true }) })
           if (!isRoot) {
             items.push({ sep: true })
-            push('rename', t('menu.rename'), () => { setInlineEdit({ mode: 'rename', parent: parentOfPath(entry.path), from: entry.path, value: nameOfPath(entry.path) }) })
+            push('rename', t('menu.rename'), () => {
+              beginInlineEdit({
+                mode: 'rename', parent: parentOfPath(entry.path), from: entry.path,
+                value: nameOfPath(entry.path), isDir,
+              })
+            })
             push('copy', t('menu.copy'), () => { copyEntry(entry.path, false) })
             push('cut', t('menu.cut'), () => { copyEntry(entry.path, true) })
           }
           push('paste', t('menu.paste'), () => { void pasteInto(dir) }, { disabled: clipboardRef.current === null || clipboardRef.current === undefined })
           if (!isRoot) {
             items.push({ sep: true })
-            push('reference', t('menu.reference'), () => { referenceNow(null) })
+            push('reference', t('menu.reference'), () => { referenceNow(null, entry.path, isDir) })
             push('copy-rel', t('menu.copyRelPath'), () => { void writeClipboard(entry.path) })
             push('copy-abs', t('menu.copyAbsPath'), () => { void writeClipboard(absoluteOf(entry.path)) })
             push('reveal', t('menu.reveal'), () => { void revealPath(entry.path) })
@@ -3574,33 +3607,56 @@ window.__ModuleLoader__.load({
           }
         }, [menu])
 
-        /** The inline name field for new entries and renames. */
-        function renderInlineEdit() {
-          if (inlineEdit === null) return null
-          const submit = () => {
-            const name = inlineEdit.value.trim()
-            const current = inlineEdit
-            setInlineEdit(null)
-            if (name === '') return
-            if (current.mode === 'rename') void renameTo(current.from, name)
-            else void createIn(current.parent, name, current.mode === 'new-dir' ? 'dir' : 'file')
-          }
-          return h('div', { className: 'dcv-inlineEdit' },
-            h('span', { className: 'dcv-inlineLabel' },
-              t(inlineEdit.mode === 'rename' ? 'menu.rename' : inlineEdit.mode === 'new-dir' ? 'menu.newFolder' : 'menu.newFile')),
-            h('input', {
-              className: 'dcv-inlineInput',
-              autoFocus: true,
-              spellCheck: false,
-              value: inlineEdit.value,
-              'aria-label': t('menu.newFile'),
-              onChange: (event) => { setInlineEdit({ ...inlineEdit, value: event.target.value }) },
-              onKeyDown: (event) => {
-                if (event.key === 'Enter') { event.preventDefault(); submit() }
-                if (event.key === 'Escape') { event.preventDefault(); setInlineEdit(null) }
-              },
-              onBlur: () => { setInlineEdit(null) },
-            }))
+        /** Open an in-tree name field, expanding and loading its target folder first. */
+        function beginInlineEdit(edit) {
+          setInlineEdit(edit)
+          if (edit.mode === 'rename') return
+          const parent = edit.parent
+          if (parent === '') return
+          setExpanded(previous => (previous[parent] === true ? previous : { ...previous, [parent]: true }))
+          if (dirs[parent] === undefined) void loadDir(parent)
+        }
+
+        /** Commit the in-tree name field: create or rename, then close it. */
+        function submitInlineEdit(edit) {
+          const name = edit.value.trim()
+          setInlineEdit(null)
+          if (name === '') return
+          if (edit.mode === 'rename') void renameTo(edit.from, name)
+          else void createIn(edit.parent, name, edit.mode === 'new-dir' ? 'dir' : 'file')
+        }
+
+        /** One in-tree name field, aligned like the entry it creates or replaces. */
+        function renderInlineRow(edit, depth) {
+          const isDir = edit.isDir === true
+          const label = t(edit.mode === 'rename' ? 'menu.rename' : edit.mode === 'new-dir' ? 'menu.newFolder' : 'menu.newFile')
+          const input = h('input', {
+            className: 'dcv-inlineInput',
+            autoFocus: true,
+            spellCheck: false,
+            value: edit.value,
+            'aria-label': label,
+            onChange: (event) => { setInlineEdit({ ...edit, value: event.target.value }) },
+            onKeyDown: (event) => {
+              if (event.key === 'Enter') { event.preventDefault(); submitInlineEdit(edit) }
+              if (event.key === 'Escape') { event.preventDefault(); setInlineEdit(null) }
+            },
+            onBlur: () => { setInlineEdit(null) },
+            onFocus: (event) => {
+              if (edit.mode !== 'rename') return
+              const value = event.target.value
+              const dot = value.lastIndexOf('.')
+              event.target.setSelectionRange(0, dot > 0 ? dot : value.length)
+            },
+          })
+          return h('div', {
+            key: edit.mode === 'rename' ? 'inline:rename:' + edit.from : 'inline:new:' + edit.parent,
+            className: 'dcv-row dcv-inlineRow' + (isDir ? ' dcv-dir' : ' dcv-file'),
+            style: { paddingLeft: (isDir ? 4 : 18) + depth * 12 },
+          },
+            isDir ? h('span', { className: 'dcv-inlineChevron', 'aria-hidden': true }) : null,
+            h(MaterialIcon, { glyph: isDir ? 'folder' : 'file', size: 16 }),
+            input)
         }
 
         /* -------------------------------------------------------------- search */
@@ -4445,7 +4501,6 @@ window.__ModuleLoader__.load({
                 className: 'dcv-treeScroll',
                 onContextMenu: (event) => { openMenu(event, { kind: 'root' }) },
               },
-                renderInlineEdit(),
                 typeof cwd !== 'string' || cwd === ''
                   ? h('div', { className: 'dcv-treeNote' }, t('tree.workspace'))
                   : renderTree('', 0))),
