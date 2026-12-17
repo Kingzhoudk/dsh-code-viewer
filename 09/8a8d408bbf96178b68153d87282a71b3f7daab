@@ -1,0 +1,18 @@
+README.md
+  h_2fac54bf27bfb1 22,33-34,102-103
+client.js
+  h_2fac54bf27bfb1 148,316,3454-3462,3564,3569,4224-4226
+scripts/selftest.mjs
+  h_2fac54bf27bfb1 390,412-415,421,424,427,430-431
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "098a8d408bbf96178b68153d87282a71b3f7daab",
+  "prompts": {},
+  "humans": {
+    "h_2fac54bf27bfb1": {
+      "author": "DingkunZhou <35418703+Kingzhoudk@users.noreply.github.com>"
+    }
+  }
+}
