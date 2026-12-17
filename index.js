@@ -21,13 +21,15 @@
  *   /plugins/code-viewer/files?path=<abs dir>            workspace file index for quick open
  *   POST /plugins/code-viewer/replace                    replace across the workspace or one file
  *
- * Safety posture: every request passes the connection service's fence first
- * (`ctx.connection.requestRejection`: the Host/DNS-rebinding and Origin checks
- * plus browser or API credential admission that `/api` uses), before the method
- * check and any file or Git work. Git runs with prompts, hooks, optional index
- * writes and lazy fetches disabled, an argument whitelist is fixed here (the
- * caller supplies only a directory, a commit hash and a count), output is
- * byte-capped, and every command has a deadline.
+ * Safety posture: the web server admits this named route first (WebRoute.auth
+ * defaults to `required`: Host/DNS-rebinding, Origin and browser/API credential
+ * checks). When the connection service still exposes `requestRejection`, the
+ * handler repeats that fence for earlier DSH releases; current releases dropped
+ * it and rely on the route admission. Then the method check and any file or Git
+ * work. Git runs with prompts, hooks, optional index writes and lazy fetches
+ * disabled, an argument whitelist is fixed here (the caller supplies only a
+ * directory, a commit hash and a count), output is byte-capped, and every
+ * command has a deadline.
  */
 
 import { execFile, spawn } from 'node:child_process'
@@ -1185,11 +1187,9 @@ function readReplaceOptions(body) {
 
 /** Dispatch one request under the route prefix. */
 async function handle(req, res, connection) {
-  // Named routes sit ahead of the API carrier's own gate, so the fence comes
-  // first: the connection service applies the Host (DNS-rebinding) and Origin
-  // checks plus browser or API credential admission that every other Web route
-  // gets. Without that service the route cannot be authenticated, so it refuses
-  // instead of serving an unprotected surface.
+  // Direct callers (and tests) must supply a connection fence; the registered
+  // route handler fills one in when the web server already authenticated the
+  // request but the connection service no longer exposes requestRejection.
   if (connection === undefined || typeof connection.requestRejection !== 'function') {
     send(res, 401, { error: 'connection service unavailable' })
     return
@@ -1330,6 +1330,16 @@ export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: ROUTE,
-    handler: (req, res) => { void handle(req, res, ctx.get('connection')) },
+    // The web server already authenticated this named route (WebRoute.auth
+    // defaults to 'required'). Current DSH moved the Host/Origin fence to
+    // webserver/authorize and dropped requestRejection from the connection
+    // service; rely on the route admission there instead of refusing.
+    handler: (req, res) => {
+      const connection = ctx.get('connection')
+      const fence = connection !== undefined && connection !== null && typeof connection.requestRejection === 'function'
+        ? connection
+        : { requestRejection: () => undefined }
+      void handle(req, res, fence)
+    },
   }), 'code-viewer: /plugins/code-viewer route')
 }

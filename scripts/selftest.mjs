@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import vm from 'node:vm'
 
-import { handle, ignoredPathsIn, indexWorkspaceFiles, replaceWorkspace, searchWorkspace } from '../index.js'
+import { apply, handle, ignoredPathsIn, indexWorkspaceFiles, replaceWorkspace, searchWorkspace } from '../index.js'
 
 let failed = 0
 let passed = 0
@@ -286,6 +286,23 @@ try {
     await handle(fakeRequest(`/plugins/code-viewer/search?path=${encodeURIComponent(base)}&q=alpha`), res, undefined)
     assert.equal(res.statusCode, 401)
     assert.deepEqual(JSON.parse(res.body), { error: 'connection service unavailable' })
+  })
+
+  await test('route handler: falls back to web-server admission when connection has no requestRejection', async () => {
+    const routes = []
+    const pluginCtx = {
+      effect: (fn) => fn(),
+      webServer: { register: (route) => { routes.push(route); return () => {} } },
+      get: (key) => (key === 'connection' ? {} : undefined),
+    }
+    apply(pluginCtx)
+    assert.equal(routes.length, 1)
+    const res = fakeResponse()
+    const req = fakeRequest('/plugins/code-viewer/nope')
+    routes[0].handler(req, res)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    assert.equal(res.statusCode, 404)
+    assert.deepEqual(JSON.parse(res.body), { error: 'unknown endpoint' })
   })
 
   await test('client bundle: evaluates with a stub loader and exports apply', async () => {
