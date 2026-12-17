@@ -1,0 +1,16 @@
+index.js
+  h_2fac54bf27bfb1 24-32,1190-1192,1333-1343
+scripts/selftest.mjs
+  h_2fac54bf27bfb1 20,291-307
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "187d3b4b542ffb497ed821d0c29fdfee9ae0a818",
+  "prompts": {},
+  "humans": {
+    "h_2fac54bf27bfb1": {
+      "author": "DingkunZhou <35418703+Kingzhoudk@users.noreply.github.com>"
+    }
+  }
+}
