@@ -18,8 +18,10 @@
  * the composer at the caret.
  *
  * The bundle is plain JavaScript: React comes from the browser module table,
- * styles are component-owned CSS using only `--dsw-*` theme tokens, and no
- * Harness client package is imported.
+ * styles are component-owned CSS using only `--dsw-*` theme tokens. The one
+ * Harness client package it embeds is the shipped sidebar terminal UI
+ * (`@deepseek-ai/dsh-client-ui-sidebar-terminal`), resolved through the module
+ * table; hosts that do not export it fall back to opening the terminal tab.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-code-viewer',
@@ -27,6 +29,15 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const { useCallback, useEffect, useMemo, useRef, useState } = React
+
+    /** Shipped sidebar terminal body, when the host exports it. */
+    let TerminalSurface = null
+    try {
+      const terminalUi = require('@deepseek-ai/dsh-client-ui-sidebar-terminal/client')
+      if (terminalUi !== null && terminalUi !== undefined && typeof terminalUi.LazyTerminalBody === 'function') {
+        TerminalSurface = terminalUi.LazyTerminalBody
+      }
+    } catch (_noTerminalUi) { /* older hosts: the dock offers the built-in terminal tab instead */ }
 
     const NS = 'codeViewer'
     const KIND = 'code'
@@ -144,8 +155,13 @@ window.__ModuleLoader__.load({
       'command.open': 'CodeIDE',
       'command.reserved': 'CodeIDE (fixed keys)',
       'command.blocked': 'Open a conversation first',
+      'term.title': 'Command line',
+      'term.toggle': 'Show or hide the command line',
+      'term.close': 'Hide',
+      'term.resize': 'Drag to resize the command line',
       'term.openBuiltin': 'Open the built-in terminal tab',
       'term.openFailed': 'The built-in terminal is not available',
+      'command.toggleTerminal': 'Toggle the command line',
       'tree.resize': 'Drag to resize the file tree',
       'tab.search': 'Search',
       'tab.close': 'Close this tab',
@@ -312,8 +328,13 @@ window.__ModuleLoader__.load({
       'command.open': 'CodeIDE',
       'command.reserved': 'CodeIDE（固定键）',
       'command.blocked': '请先打开一个会话',
+      'term.title': '命令行',
+      'term.toggle': '显示或隐藏命令行',
+      'term.close': '收起',
+      'term.resize': '拖拽调整命令行高度',
       'term.openBuiltin': '在自带终端标签中打开',
       'term.openFailed': '自带终端当前不可用',
+      'command.toggleTerminal': '切换命令行',
       'tree.resize': '拖拽调整文件树宽度',
       'tab.search': '搜索',
       'tab.close': '关闭这个标签',
@@ -379,6 +400,16 @@ window.__ModuleLoader__.load({
     /** Editor metrics: the gutter, the highlight layer and caret scrolling agree on these. */
     const EDITOR_FONT_SIZE = 13.5
     const EDITOR_LINE_HEIGHT = 21
+
+    /** Minimal theme snapshot the shipped terminal screen can render when the theme hook is unavailable. */
+    const FALLBACK_TERMINAL_THEME = {
+      preference: 'light',
+      fontSizes: { terminal: 13.5 },
+      fontFamilies: { terminal: '' },
+      active: { id: 'default', colorScheme: 'light', tokens: {} },
+      themes: [],
+      revision: 0,
+    }
 
     const CSS = `
 .dcv-root { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; height: 100%; min-height: 0;
@@ -585,6 +616,16 @@ window.__ModuleLoader__.load({
 .dcv-splitAdd { background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent); }
 .dcv-splitHunk td { white-space: pre; padding: 2px 8px; color: var(--dsw-alias-brand-primary);
   background: var(--dsw-alias-bg-layer-2); }
+.dcv-termWrap { display: flex; flex-direction: column; flex: 0 0 auto; min-height: 110px; max-height: 78%; }
+.dcv-term { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+  background: var(--dsw-alias-bg-layer-1); }
+.dcv-termHead { display: flex; align-items: center; gap: 6px; padding: 3px 8px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.dcv-termTitle { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.dcv-termHost { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.dcv-termHost > [data-sidebar-terminal] { flex: 1 1 auto; min-height: 0; }
+.dcv-termFallback { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 8px; padding: 12px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
 .dcv-menu { position: fixed; z-index: 60; padding: 4px; border-radius: 8px;
   background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35); }
@@ -604,6 +645,8 @@ window.__ModuleLoader__.load({
   transition: background-color 120ms ease; }
 .dcv-resizer:hover, .dcv-resizer:active { background: var(--dsw-alias-brand-primary); opacity: 0.45; }
 .dcv-resizer-v { width: 5px; margin: 0 -2px; cursor: col-resize; }
+.dcv-resizer-h { height: 5px; margin: -2px 0; cursor: row-resize;
+  border-top: 1px solid var(--dsw-alias-border-l1); }
 .dcv-notice { position: absolute; left: 8px; right: 8px; bottom: 8px; padding: 5px 8px; border-radius: 6px;
   background: var(--dsw-alias-bg-overlay); border: 1px solid var(--dsw-alias-border-l2);
   color: var(--dsw-alias-label-primary); font-size: 13px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18); }
@@ -716,6 +759,11 @@ window.__ModuleLoader__.load({
       h('rect', { key: 'a', x: 3, y: 4, width: 18, height: 16, rx: 2 }),
       h('path', { key: 'b', d: 'M7 9l3 3-3 3' }),
       h('path', { key: 'c', d: 'M13 15h4' }),
+    ])
+    const IconExternal = icon([
+      h('path', { key: 'a', d: 'M14 4h6v6' }),
+      h('path', { key: 'b', d: 'M20 4l-9 9' }),
+      h('path', { key: 'c', d: 'M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5' }),
     ])
     const IconClose = icon([
       h('path', { key: 'a', d: 'M6 6l12 12' }),
@@ -2168,6 +2216,130 @@ window.__ModuleLoader__.load({
         return result
       }
 
+      /** The terminal locale namespace bound once for the embedded terminal body. */
+      const terminalT = (() => {
+        try {
+          return typeof ctx.locale === 'object' && ctx.locale !== null && typeof ctx.locale.bind === 'function'
+            ? ctx.locale.bind('sidebarTerminal')
+            : key => key
+        } catch (_noLocale) { return key => key }
+      })()
+
+      /** Theme hook backed by the theme service, used when the standard useTheme prop is absent. */
+      const subscribeTheme = (callback) => {
+        if (typeof ctx.on !== 'function') return () => undefined
+        const dispose = ctx.on('theme/change', () => { callback() })
+        return typeof dispose === 'function' ? dispose : () => undefined
+      }
+      const getThemeSnapshot = () => {
+        const service = typeof ctx.get === 'function' ? ctx.get('theme') : undefined
+        if (service !== undefined && service !== null && typeof service.getTheme === 'function') {
+          try { return service.getTheme() } catch (_noTheme) { /* fall through */ }
+        }
+        return FALLBACK_TERMINAL_THEME
+      }
+      const useThemeFromService = (selector) => {
+        const theme = React.useSyncExternalStore(subscribeTheme, getThemeSnapshot)
+        return typeof selector === 'function' ? selector(theme) : theme
+      }
+
+      /** Remember the Host terminal id across reloads for the CodeIDE dock. */
+      const readSavedTerminalId = (sessionId) => {
+        try { return window.localStorage.getItem(`codeide.terminal.${sessionId}`) || undefined } catch (_noStorage) { return undefined }
+      }
+      const rememberTerminalId = (sessionId, id) => {
+        try { window.localStorage.setItem(`codeide.terminal.${sessionId}`, id) } catch (_noStorage) { /* private mode */ }
+      }
+      const forgetTerminalId = (sessionId) => {
+        try { window.localStorage.removeItem(`codeide.terminal.${sessionId}`) } catch (_noStorage) { /* private mode */ }
+      }
+
+      /**
+       * The shipped terminal body wired to this dock's own view identity.
+       *
+       * `LazyTerminalBody` expects the sidebar tab runtime props; this adapter
+       * supplies a stable tab occurrence plus the keyed terminal state hook, so
+       * the dock renders the exact terminal UI the sidebar tab uses (theme,
+       * IME, read-only, reconnect, agent hand-back) without a sidebar tab.
+       */
+      function EmbeddedTerminal(props) {
+        const { sessionId, useTheme, visible } = props
+        const webTerminals = typeof ctx.get === 'function' ? ctx.get('webTerminals') : undefined
+        const [attempt, setAttempt] = useState(0)
+        const key = attempt === 0 ? 'code-viewer' : `code-viewer-${attempt}`
+        const contentId = attempt === 0 ? 'code-viewer://terminal' : `code-viewer://terminal/${attempt}`
+        const initialTerminalId = attempt === 0 ? readSavedTerminalId(sessionId) : undefined
+        const view = useCallback((viewKey) => (
+          webTerminals.view(sessionId, viewKey, contentId, initialTerminalId)
+        ), [webTerminals, sessionId, contentId, initialTerminalId])
+        const useTerminal = useCallback((viewKey) => {
+          const model = view(viewKey)
+          const subscribe = useCallback((callback) => model.state.subscribe(callback), [model])
+          const getSnapshot = useCallback(() => model.state.getSnapshot(), [model])
+          const state = React.useSyncExternalStore(subscribe, getSnapshot)
+          const id = state !== null && state !== undefined && state.info !== undefined && state.info !== null ? state.info.id : undefined
+          const phase = state !== null && state !== undefined ? state.phase : undefined
+          useEffect(() => {
+            if (typeof id === 'string' && id !== '') rememberTerminalId(sessionId, id)
+            if (phase === 'failed') forgetTerminalId(sessionId)
+          }, [id, phase, sessionId])
+          return state
+        }, [view, sessionId])
+        const newTerminal = useCallback(() => {
+          try {
+            if (webTerminals !== undefined && webTerminals !== null && typeof webTerminals.close === 'function') {
+              webTerminals.close(sessionId, key, contentId)
+            }
+          } catch (_closeFailed) { /* the view may never have reached the Host */ }
+          forgetTerminalId(sessionId)
+          setAttempt(value => value + 1)
+        }, [webTerminals, sessionId, key, contentId])
+        const tabInfo = useMemo(() => ({
+          tab: {
+            id: key,
+            visible: visible !== false,
+            actions: { openTab: () => { newTerminal() } },
+          },
+        }), [key, visible, newTerminal])
+        const useTabInfo = useCallback(() => tabInfo, [tabInfo])
+        const themeHook = typeof useTheme === 'function' ? useTheme : useThemeFromService
+        return h(TerminalSurface, { useTabInfo, useTerminal, useTheme: themeHook, view, t: terminalT })
+      }
+
+      /** Bottom command-line dock: embeds the shipped terminal UI, or offers the built-in tab. */
+      function TerminalDock(props) {
+        const t = props.t
+        const { sessionId } = props
+        const webTerminals = typeof ctx.get === 'function' ? ctx.get('webTerminals') : undefined
+        const canEmbed = TerminalSurface !== null && webTerminals !== undefined && webTerminals !== null
+          && typeof webTerminals.view === 'function'
+        const openBuiltin = typeof props.onOpenBuiltin === 'function'
+          ? props.onOpenBuiltin
+          : () => {
+            try {
+              ctx.sidebarRight.openTab('terminal')
+            } catch (_noTerminalTab) { /* the terminal bundle is not mounted */ }
+          }
+        return h('div', { className: 'dcv-term' },
+          h('div', { className: 'dcv-termHead' },
+            h(IconTerminal, { size: 13 }),
+            h('span', { className: 'dcv-termTitle' }, t('term.title')),
+            h('button', {
+              type: 'button', className: 'dcv-tool dcv-mini', title: t('term.openBuiltin'),
+              onClick: openBuiltin,
+            }, h(IconExternal, { size: 13 })),
+            h('button', {
+              type: 'button', className: 'dcv-tool dcv-mini', title: t('term.close'),
+              onClick: () => { if (typeof props.onClose === 'function') props.onClose() },
+            }, h(IconClose, { size: 13 }))),
+          h('div', { className: 'dcv-termHost' },
+            canEmbed
+              ? h(EmbeddedTerminal, { sessionId, useTheme: props.useTheme, terminalT, visible: props.visible })
+              : h('div', { className: 'dcv-termFallback' },
+                h('span', null, t('term.openFailed')),
+                h('button', { type: 'button', className: 'dcv-tab', onClick: openBuiltin }, t('term.openBuiltin')))))
+      }
+
       function CodePanel(props) {
         const t = typeof props.t === 'function' ? props.t : key => key
         const { sessionId, useSessions, useTabInfo, inputActions } = props
@@ -2196,7 +2368,9 @@ window.__ModuleLoader__.load({
         const [mdMode, setMdMode] = useState('render')
         const [jsonPretty, setJsonPretty] = useState(true)
         const [themeEpoch, setThemeEpoch] = useState(0)
+        const [termOpen, setTermOpen] = useState(true)
         const [treeWidth, setTreeWidth] = useState(260)
+        const [termHeight, setTermHeight] = useState(200)
         const [imageFit, setImageFit] = useState(true)
         const [imageInfo, setImageInfo] = useState(null)
         const [preview, setPreview] = useState(false)
@@ -2858,6 +3032,26 @@ window.__ModuleLoader__.load({
           const maximum = Math.max(240, Math.round((bodyWidth === 0 ? 900 : bodyWidth) * 0.7))
           const move = (moveEvent) => {
             setTreeWidth(Math.min(maximum, Math.max(140, startWidth + moveEvent.clientX - startX)))
+          }
+          const stop = () => {
+            window.removeEventListener('pointermove', move)
+            window.removeEventListener('pointerup', stop)
+            document.body.style.userSelect = ''
+          }
+          document.body.style.userSelect = 'none'
+          window.addEventListener('pointermove', move)
+          window.addEventListener('pointerup', stop)
+        }
+
+        /** Drag the terminal's top edge to resize the command line dock. */
+        const startTermResize = (event) => {
+          event.preventDefault()
+          const startY = event.clientY
+          const startHeight = termHeight
+          const panelHeight = panelRef.current === null ? 0 : panelRef.current.clientHeight
+          const maximum = Math.max(140, (panelHeight === 0 ? 800 : panelHeight) - 180)
+          const move = (moveEvent) => {
+            setTermHeight(Math.min(maximum, Math.max(110, startHeight - (moveEvent.clientY - startY))))
           }
           const stop = () => {
             window.removeEventListener('pointermove', move)
@@ -3561,7 +3755,7 @@ window.__ModuleLoader__.load({
             { id: 'git', label: t('command.git'), run: () => { setMode('graph'); setCommit({ status: 'idle' }); if (graph.status === 'error') void loadGraph(cwd) } },
             { id: 'refresh', label: t('command.refresh'), run: () => { reload() } },
             { id: 'ignored', label: t('command.toggleIgnored'), run: () => { setShowIgnored(value => !value) } },
-            { id: 'terminal', label: t('term.openBuiltin'), run: () => { openBuiltinTerminal() } },
+            { id: 'terminal', label: t('command.toggleTerminal'), run: () => { setTermOpen(value => !value) } },
             { id: 'reference', label: t('command.reference'), disabled: !hasFile, run: () => { referencedNow() } },
             { id: 'copyPath', label: t('command.copyPath'), disabled: !hasFile, run: () => { if (selected !== null) void writeClipboard(selected.path) } },
             { id: 'reveal', label: t('command.reveal'), disabled: !hasFile, run: () => { if (selected !== null) void revealPath(selected.path) } },
@@ -4221,9 +4415,10 @@ window.__ModuleLoader__.load({
                 onClick: () => { openPalette('files') },
               }, h(IconSearch, { size: 14 })),
               h('button', {
-                type: 'button', className: 'dcv-tool dcv-mini',
-                title: t('term.openBuiltin'), 'aria-label': t('term.openBuiltin'),
-                onClick: () => { openBuiltinTerminal() },
+                type: 'button', className: 'dcv-tool dcv-mini' + (termOpen ? ' is-on' : ''),
+                title: t('term.toggle'), 'aria-label': t('term.toggle'),
+                'aria-pressed': termOpen,
+                onClick: () => { setTermOpen(value => !value) },
               }, h(IconTerminal, { size: 14 })),
               selected === null ? null : h('button', {
                 type: 'button', className: 'dcv-tool', title: `${t('action.reference')} (${shortcutHint()})`,
@@ -4271,6 +4466,23 @@ window.__ModuleLoader__.load({
             }, mode === 'files'
               ? h('div', { className: 'dcv-filesPane' }, renderTabBar(), renderDocPane())
               : mode === 'search' ? renderSearchPane() : renderGitPane())),
+          termOpen ? h('div', { className: 'dcv-termWrap', style: { height: `${termHeight}px` } },
+            h('div', {
+              key: 'h-resizer',
+              className: 'dcv-resizer dcv-resizer-h',
+              role: 'separator',
+              'aria-orientation': 'horizontal',
+              title: t('term.resize'),
+              onPointerDown: startTermResize,
+            }),
+            h(TerminalDock, {
+              key: 'terminal',
+              sessionId,
+              t,
+              useTheme: props.useTheme,
+              onOpenBuiltin: openBuiltinTerminal,
+              onClose: () => { setTermOpen(false) },
+            })) : null,
           renderPalette(),
           renderContextMenu(),
           notice === null ? null : h('div', { className: 'dcv-notice' }, notice))

@@ -312,6 +312,9 @@ try {
       for (const service of ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs', 'shortcuts', 'sessions', 'remote']) {
         assert.ok(exported.inject.includes(service), `inject is missing ${service}`)
       }
+      const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+      assert.ok(manifest.dsh.client.external.includes('@deepseek-ai/dsh-client-ui-sidebar-terminal/client'),
+        'client external must declare the shipped sidebar terminal UI')
     } finally {
       globalThis.window = previousWindow
     }
@@ -387,7 +390,7 @@ try {
       }
       const baseStates = [
         'files', null, { '': true }, {}, { status: 'idle' }, { status: 'idle' }, { status: 'idle' },
-        { status: 'idle' }, null, [], null, false, 'render', true, 0, 260, true, null,
+        { status: 'idle' }, null, [], null, false, 'render', true, 0, true, 260, 200, true, null,
         false, '', null, 'idle', null, null, null, {}, false, [], null, search, null,
         { status: 'ready', cwd: '/w', files: ['a.txt', 'src/a.js'], truncated: false, error: null },
       ]
@@ -409,26 +412,26 @@ try {
       const editorStates = [...baseStates]
       editorStates[1] = { path: 'src/a.js', name: 'a.js' }
       editorStates[4] = doc
-      editorStates[19] = 'const a = 1\n'
-      editorStates[20] = 1
-      editorStates[27] = [tab]
-      editorStates[28] = 1
+      editorStates[21] = 'const a = 1\n'
+      editorStates[22] = 1
+      editorStates[29] = [tab]
+      editorStates[30] = 1
       render(editorStates)
       const searchStates = [...baseStates]
       searchStates[0] = 'search'
       render(searchStates)
       const paletteStates = [...editorStates]
-      paletteStates[30] = { mode: 'files', query: 'a', index: 0 }
+      paletteStates[32] = { mode: 'files', query: 'a', index: 0 }
       render(paletteStates)
       const previewStates = [...editorStates]
-      previewStates[27] = [{ ...tab, preview: true }]
+      previewStates[29] = [{ ...tab, preview: true }]
       render(previewStates)
       const tabMenuStates = [...editorStates]
-      tabMenuStates[23] = { x: 12, y: 12, kind: 'tab', id: 1 }
+      tabMenuStates[25] = { x: 12, y: 12, kind: 'tab', id: 1 }
       render(tabMenuStates)
       const commandStates = [...baseStates]
-      commandStates[30] = { mode: 'commands', query: 'save', index: 0 }
-      commandStates[31] = { status: 'idle', cwd: null, files: [], truncated: false, error: null }
+      commandStates[32] = { mode: 'commands', query: 'save', index: 0 }
+      commandStates[33] = { status: 'idle', cwd: null, files: [], truncated: false, error: null }
       render(commandStates)
       const dirStates = [...baseStates, { cwd: '/w', ok: true, dirs: new Set(['node_modules']), files: new Set(['debug.log']) }]
       dirStates[3] = {
