@@ -1,0 +1,16 @@
+README.md
+  h_2fac54bf27bfb1 23
+client.js
+  h_2fac54bf27bfb1 417,437,439,445-446,451-456,464-466
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d7b577d588223c07fb23a924f3e1e12a639307bf",
+  "prompts": {},
+  "humans": {
+    "h_2fac54bf27bfb1": {
+      "author": "DingkunZhou <35418703+Kingzhoudk@users.noreply.github.com>"
+    }
+  }
+}
