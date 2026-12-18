@@ -1,0 +1,14 @@
+package.json
+  h_2fac54bf27bfb1 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ac67536c874e549b41459032bd4bb620e10b1b55",
+  "prompts": {},
+  "humans": {
+    "h_2fac54bf27bfb1": {
+      "author": "DingkunZhou <35418703+Kingzhoudk@users.noreply.github.com>"
+    }
+  }
+}
