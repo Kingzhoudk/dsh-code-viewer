@@ -451,6 +451,9 @@ window.__ModuleLoader__.load({
 /* Truncate long names with an ellipsis; the row title carries the full path. */
 .dcv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dcv-tree .dcv-name { flex: 1 1 auto; min-width: 0; }
+/* The chevron/status glyphs must keep their full size when a long name shrinks the row. */
+.dcv-row > svg { flex: 0 0 auto; }
+.dcv-row .dcv-dirDot, .dcv-row .dcv-mark { flex: 0 0 auto; }
 .dcv-dir.is-changed-dir .dcv-name { color: var(--dsw-alias-state-warn-primary); font-weight: 500; }
 .dcv-dir.is-git-ignored { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
 .dcv-dir.is-git-ignored .dcv-name { opacity: 0.55; }
