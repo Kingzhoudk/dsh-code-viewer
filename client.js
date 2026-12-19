@@ -805,11 +805,11 @@ window.__ModuleLoader__.load({
 
     /* ---------------------------------------------------------------- helpers */
 
-    /** Last path segment. */
+    /** Last path segment (both `/` and Windows `\` separators). */
     function baseName(path) {
       if (typeof path !== 'string') return ''
       const clean = path.replace(/[\\/]+$/u, '')
-      const cut = clean.lastIndexOf('/')
+      const cut = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'))
       return cut === -1 ? clean : clean.slice(cut + 1)
     }
 
@@ -870,13 +870,20 @@ window.__ModuleLoader__.load({
       return base + suffix
     }
 
-    /** Join a Session working directory with a tree-relative path. */
+    /**
+     * Join a Session working directory with a tree-relative path.
+     *
+     * Tree paths are always POSIX-shaped. On Windows `cwd` carries backslashes
+     * (`F:\work\repo`), so the relative part must be rewritten the same way;
+     * otherwise absolute paths handed to the file Remote or copied to the
+     * clipboard come out mixed (`F:\work\repo/src/a.js`).
+     */
     function joinPath(base, relative) {
       if (typeof base !== 'string' || base === '') return relative
       if (relative === '') return base
       const cleanBase = base.replace(/[\\/]+$/u, '')
-      const cleanRelative = String(relative).replace(/^[\\/]+/u, '')
-      const separator = cleanBase.includes('\\') && !cleanBase.includes('/') ? '\\' : '/'
+      const separator = cleanBase.includes('\\') ? '\\' : '/'
+      const cleanRelative = String(relative).replace(/^[\\/]+/u, '').replace(/[\\/]+/gu, separator)
       return `${cleanBase}${separator}${cleanRelative}`
     }
 
@@ -1429,32 +1436,59 @@ window.__ModuleLoader__.load({
       return text.split('\n').map(line => scanLine(line, state, lang))
     }
 
-    /** Turn patch text into per-file blocks of classified lines. */
+    /**
+     * Turn patch text into per-file blocks of classified lines.
+     *
+     * The `diff --git a/<path> b/<path>` header is ambiguous when a directory
+     * name itself contains ` b/` (`a/dir b/x b/dir b/x`). Its two halves are
+     * equal for a non-renamed file, so the split is the occurrence where the
+     * prefix and suffix match. Mode-only and binary blocks have no `+++` line,
+     * so that split stays the name for them. When `---`/`+++` lines exist they
+     * are preferred: `+++ b/<path>` names the new file (or `--- a/<path>` for
+     * a deletion). Git appends a tab to those lines when the path contains
+     * spaces; it is not part of the name and is stripped here.
+     */
     function parseDiff(text) {
       const blocks = []
       let current = null
       for (const line of text.split('\n')) {
         if (line.startsWith('diff --git ')) {
-          const match = /^diff --git a\/(.*?) b\/(.*)$/u.exec(line)
-          current = { path: match === null ? line.slice(11) : match[2], lines: [] }
+          const rest = line.slice('diff --git '.length)
+          let fallback = rest
+          if (rest.startsWith('a/')) {
+            const body = rest.slice(2)
+            let at = body.indexOf(' b/')
+            while (at !== -1) {
+              const left = body.slice(0, at)
+              if (body.slice(at + 3) === left) { fallback = left; break }
+              at = body.indexOf(' b/', at + 1)
+            }
+          }
+          current = { path: null, fallback, lines: [] }
           blocks.push(current)
           continue
         }
         if (current === null) continue
+        if (line.startsWith('--- ') || line.startsWith('+++ ')) {
+          const name = line.slice(4).replace(/\t$/u, '')
+          if (line.startsWith('+++ ') && name.startsWith('b/')) {
+            current.path = name.slice(2)
+          } else if (line.startsWith('--- ') && name.startsWith('a/') && current.path === null) {
+            current.fallback = name.slice(2)
+          }
+          current.lines.push({ kind: 'meta', text: line })
+          continue
+        }
         if (line.startsWith('index ') || line.startsWith('new file mode') || line.startsWith('deleted file mode')
           || line.startsWith('similarity index') || line.startsWith('dissimilarity index')
           || line.startsWith('rename from') || line.startsWith('rename to')
           || line.startsWith('old mode') || line.startsWith('new mode')) continue
-        if (line.startsWith('--- ') || line.startsWith('+++ ')) {
-          current.lines.push({ kind: 'meta', text: line })
-          continue
-        }
         if (line.startsWith('@@')) current.lines.push({ kind: 'hunk', text: line })
         else if (line.startsWith('+')) current.lines.push({ kind: 'add', text: line })
         else if (line.startsWith('-')) current.lines.push({ kind: 'del', text: line })
         else current.lines.push({ kind: 'ctx', text: line })
       }
-      return blocks
+      return blocks.map(block => ({ path: block.path === null ? block.fallback : block.path, lines: block.lines }))
     }
 
     /* ---------------------------------------------------------------- markdown */
@@ -3341,10 +3375,7 @@ window.__ModuleLoader__.load({
           const index = rel.lastIndexOf('/')
           return index === -1 ? rel : rel.slice(index + 1)
         }
-        const absoluteOf = (rel) => {
-          const base = typeof cwd === 'string' ? cwd.replace(/[\\/]+$/u, '') : ''
-          return rel === '' ? base : `${base}/${rel}`
-        }
+        const absoluteOf = (rel) => (rel === '' ? (typeof cwd === 'string' ? cwd.replace(/[\\/]+$/u, '') : '') : joinPath(cwd, rel))
 
         const flash = (message) => { setNotice(message) }
 

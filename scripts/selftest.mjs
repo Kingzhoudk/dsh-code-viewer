@@ -12,12 +12,12 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cp, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import vm from 'node:vm'
 
-import { apply, handle, ignoredPathsIn, indexWorkspaceFiles, replaceWorkspace, searchWorkspace } from '../index.js'
+import { apply, handle, ignoredPathsIn, indexWorkspaceFiles, readStatusTree, replaceWorkspace, searchWorkspace } from '../index.js'
 
 let failed = 0
 let passed = 0
@@ -251,6 +251,115 @@ try {
     }
   })
 
+  await test('git: status and ignored paths work for repository roots and subdirectories', async () => {
+    const repo = await mkdtemp(join(tmpdir(), 'codeide-tree-'))
+    try {
+      const setup = ['init', '-q', '.']
+      execFileSync('git', setup, { cwd: repo })
+      execFileSync('git', ['config', 'user.email', 'a@b.c'], { cwd: repo })
+      execFileSync('git', ['config', 'user.name', 'a'], { cwd: repo })
+      await mkdir(join(repo, 'src', 'sub', 'ignored-dir'), { recursive: true })
+      await writeFile(join(repo, 'src', 'sub', '.gitignore'), '*.log\nignored-dir/\n')
+      await writeFile(join(repo, 'top.txt'), 'top\n')
+      await writeFile(join(repo, 'src', 'b.txt'), 'b\n')
+      await writeFile(join(repo, 'src', 'sub', 'a.txt'), 'a\n')
+      await writeFile(join(repo, '中文 目录.txt'), 'cn\n')
+      await writeFile(join(repo, 'src', 'sub', 'ignored.log'), 'log\n')
+      await writeFile(join(repo, 'src', 'sub', 'ignored-dir', 'x.txt'), 'x\n')
+      execFileSync('git', ['add', '-A'], { cwd: repo })
+      execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: repo })
+      await writeFile(join(repo, 'top.txt'), 'top2\n')
+      await writeFile(join(repo, 'src', 'b.txt'), 'b2\n')
+      await writeFile(join(repo, 'src', 'sub', 'a.txt'), 'a2\n')
+      await writeFile(join(repo, '中文 目录.txt'), 'cn2\n')
+      await writeFile(join(repo, 'src', 'sub', 'new.txt'), 'new\n')
+
+      const rootStatus = await dispatch(`/plugins/code-viewer/status?path=${encodeURIComponent(repo)}`)
+      assert.equal(rootStatus.status, 200)
+      assert.deepEqual(rootStatus.body.files.map((file) => file.path).sort(), [
+        'src/b.txt', 'src/sub/a.txt', 'src/sub/new.txt', 'top.txt', '中文 目录.txt',
+      ])
+
+      const subPath = join(repo, 'src', 'sub')
+      const subStatus = await dispatch(`/plugins/code-viewer/status?path=${encodeURIComponent(subPath)}`)
+      assert.equal(subStatus.status, 200)
+      assert.deepEqual(subStatus.body.files, [
+        { path: 'a.txt', status: ' M' },
+        { path: 'new.txt', status: '??' },
+      ])
+
+      const rootIgnored = await dispatch(`/plugins/code-viewer/ignoredPaths?path=${encodeURIComponent(repo)}`)
+      assert.equal(rootIgnored.status, 200)
+      assert.deepEqual(rootIgnored.body, {
+        ok: true, repo: true, dirs: ['src/sub/ignored-dir'], files: ['src/sub/ignored.log'],
+      })
+      const subIgnored = await dispatch(`/plugins/code-viewer/ignoredPaths?path=${encodeURIComponent(subPath)}`)
+      assert.equal(subIgnored.status, 200)
+      assert.deepEqual(subIgnored.body, {
+        ok: true, repo: true, dirs: ['ignored-dir'], files: ['ignored.log'],
+      })
+
+      // The long-name spelling of the same directory must give the same answer
+      // (mkdtemp under Windows tmpdir often hands back the 8.3 short spelling).
+      const longRepo = await realpath(repo)
+      const subLong = join(longRepo, 'src', 'sub')
+      assert.deepEqual((await readStatusTree(subLong)).map((file) => file.path), ['a.txt', 'new.txt'])
+      assert.deepEqual(await ignoredPathsIn(subLong), {
+        ok: true, repo: true, dirs: ['ignored-dir'], files: ['ignored.log'],
+      })
+      assert.equal((await ignoredPathsIn(longRepo)).ok, true)
+
+      if (process.platform === 'win32') {
+        // Forward slashes, a lowercase drive letter and different folder case
+        // are all the same Windows directory.
+        const alias = longRepo.replace(/\\/gu, '/').replace(/^[A-Z]:/u, (drive) => drive.toLowerCase())
+        const aliasStatus = await dispatch(`/plugins/code-viewer/status?path=${encodeURIComponent(alias)}`)
+        assert.equal(aliasStatus.status, 200)
+        assert.deepEqual(aliasStatus.body.files.map((file) => file.path).sort(), rootStatus.body.files.map((file) => file.path).sort())
+        const aliasIgnored = await dispatch(`/plugins/code-viewer/ignoredPaths?path=${encodeURIComponent(`${alias}/SRC/Sub`)}`)
+        assert.equal(aliasIgnored.status, 200)
+        assert.deepEqual(aliasIgnored.body, {
+          ok: true, repo: true, dirs: ['ignored-dir'], files: ['ignored.log'],
+        })
+      }
+    } finally {
+      await rm(repo, { recursive: true, force: true })
+    }
+  })
+
+  await test('git: commit file lists and patch headers keep Chinese and space-bearing paths', async () => {
+    const repo = await mkdtemp(join(tmpdir(), 'codeide-commit-'))
+    try {
+      execFileSync('git', ['init', '-q', '.'], { cwd: repo })
+      execFileSync('git', ['config', 'user.email', 'a@b.c'], { cwd: repo })
+      execFileSync('git', ['config', 'user.name', 'a'], { cwd: repo })
+      await mkdir(join(repo, '中文 目录'), { recursive: true })
+      await mkdir(join(repo, 'dir b'), { recursive: true })
+      const paths = ['中文 目录/说明 文件.txt', 'dir b/x.txt', 'plain.txt']
+      for (const path of paths) await writeFile(join(repo, path), 'one\n')
+      execFileSync('git', ['add', '-A'], { cwd: repo })
+      execFileSync('git', ['commit', '-q', '-m', '中文提交'], { cwd: repo })
+      for (const path of paths) await writeFile(join(repo, path), 'one\ntwo\n')
+      execFileSync('git', ['add', '-A'], { cwd: repo })
+      execFileSync('git', ['commit', '-q', '-m', '中文修改'], { cwd: repo })
+
+      const log = await dispatch(`/plugins/code-viewer/log?path=${encodeURIComponent(repo)}&limit=5`)
+      assert.equal(log.status, 200)
+      assert.equal(log.body.commits[0].subject, '中文修改')
+      const commit = await dispatch(`/plugins/code-viewer/commit?path=${encodeURIComponent(repo)}&hash=${log.body.commits[0].hash}`)
+      assert.equal(commit.status, 200)
+      assert.deepEqual(commit.body.files.map((file) => file.path).sort(), [...paths].sort())
+      for (const file of commit.body.files) {
+        assert.equal(file.additions, 1)
+        assert.ok(commit.body.patch.includes(`diff --git a/${file.path} b/${file.path}\n`), `patch header for ${file.path}`)
+        assert.ok(commit.body.patch.includes(`+++ b/${file.path}\n`) || commit.body.patch.includes(`+++ b/${file.path}\t\n`),
+          `patch +++ line for ${file.path}`)
+      }
+    } finally {
+      await rm(repo, { recursive: true, force: true })
+    }
+  })
+
   await test('dispatch: bad input is a 4xx, not a 500', async () => {
     const badRegex = await dispatch(`/plugins/code-viewer/search?path=${encodeURIComponent(base)}&q=%28&regex=1`)
     assert.equal(badRegex.status, 400)
@@ -411,10 +520,10 @@ try {
         false, '', null, 'idle', null, null, null, {}, false, [], null, search, null,
         { status: 'ready', cwd: '/w', files: ['a.txt', 'src/a.js'], truncated: false, error: null },
       ]
-      const render = (states) => {
+      const render = (states, renderProps = props) => {
         script = states
         cursor = 0
-        const tree = Panel(props)
+        const tree = Panel(renderProps)
         assert.equal(tree.props.className, 'dcv-root')
         return tree
       }
@@ -533,6 +642,82 @@ try {
       assert.deepEqual(menuFor('a b'), {
         source: 'reference', ref: '@"a b/"', label: 'a b/', appearance: 'folder', clipboardText: '@"a b/"',
       })
+
+      // Windows working directories: drive-letter path with backslashes.
+      const winProps = {
+        ...props,
+        useSessions: (selector) => selector({ byId: { s1: { cwd: 'C:\\work\\repo' } } }),
+      }
+      const winStates = [...baseStates]
+      winStates[3] = treeStates[3]
+      const winTree = render(winStates, winProps)
+      const paneTitle = collect(winTree, node => node.props?.className === 'dcv-paneTitle')[0]
+      assert.equal(paneTitle.children[0], 'repo', 'the tree header shows only the last Windows folder name')
+
+      // Copying an absolute path must not mix separators on Windows.
+      const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+      const copied = []
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { clipboard: { writeText: async (text) => { copied.push(text) } } },
+      })
+      try {
+        const fileMenuStates = [...winStates]
+        fileMenuStates[25] = { x: 12, y: 12, kind: 'file', path: 'src/a.js' }
+        const fileMenuTree = render(fileMenuStates, winProps)
+        const copyAbs = collect(fileMenuTree, node => node.props?.role === 'menuitem'
+          && node.children?.[0]?.children?.[0] === 'menu.copyAbsPath')[0]
+        assert.ok(copyAbs, 'file menu has a copy-absolute-path item')
+        copyAbs.props.onClick()
+        await new Promise(resolve => setImmediate(resolve))
+        assert.deepEqual(copied, ['C:\\work\\repo\\src\\a.js'])
+      } finally {
+        if (previousNavigator === undefined) delete globalThis.navigator
+        else Object.defineProperty(globalThis, 'navigator', previousNavigator)
+      }
+
+      // Commit view: the patch header Git writes for a path with Chinese text
+      // and spaces, and for a directory whose name contains " b/", must line
+      // up with the file list so the split diff renders.
+      const patch = [
+        'diff --git a/中文 目录/说明 文件.txt b/中文 目录/说明 文件.txt',
+        'index 0000001..0000002 100644',
+        '--- a/中文 目录/说明 文件.txt\t',
+        '+++ b/中文 目录/说明 文件.txt\t',
+        '@@ -1 +1,2 @@',
+        ' one',
+        '+two',
+        'diff --git a/dir b/x.txt b/dir b/x.txt',
+        '--- a/dir b/x.txt\t',
+        '+++ b/dir b/x.txt\t',
+        '@@ -1 +1 @@',
+        '-old',
+        '+new',
+        '',
+      ].join('\n')
+      const commitFiles = [
+        { path: '中文 目录/说明 文件.txt', additions: 1, deletions: 0 },
+        { path: 'dir b/x.txt', additions: 1, deletions: 1 },
+      ]
+      const commitData = {
+        hash: 'abcdef0123456789', subject: 'update', author: 'a', email: 'a@b.c', date: 0, parents: [],
+        files: commitFiles, patch, truncated: false,
+      }
+      const gitStates = [...baseStates]
+      gitStates[0] = 'graph'
+      gitStates[7] = { status: 'ready', hash: 'abcdef0123456789', data: commitData }
+      const firstCommitTree = render(gitStates)
+      assert.equal(countClass(firstCommitTree, 'dcv-splitTable'), 1, 'the Chinese/space file shows its split diff')
+      const firstText = JSON.stringify(firstCommitTree)
+      assert.ok(firstText.includes('"children":["two"]'), 'the diff rows carry the added line')
+      assert.ok(firstText.includes('"children":["one"]'), 'the diff rows carry the context line')
+      const secondStates = [...gitStates]
+      secondStates[8] = 'dir b/x.txt'
+      const secondCommitTree = render(secondStates)
+      assert.equal(countClass(secondCommitTree, 'dcv-splitTable'), 1, 'a directory named "dir b" still selects its diff block')
+      const secondText = JSON.stringify(secondCommitTree)
+      assert.ok(secondText.includes('"children":["old"]') && secondText.includes('"children":["new"]'), 'the second file block is the one shown')
+      assert.ok(!secondText.includes('"children":["two"]'), 'the first file block is not shown for the second file')
     } finally {
       globalThis.window = previousWindow
       globalThis.document = previousDocument

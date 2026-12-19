@@ -71,8 +71,12 @@ const IMAGE_LIMIT = 32 * 1024 * 1024
 /** Refuse save bodies larger than this. */
 const WRITE_LIMIT = 8 * 1024 * 1024
 
-/** Arguments before every subcommand: no index refresh writes, hooks, or filesystem monitor. */
-const GIT_PREFIX = ['--no-optional-locks', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
+/**
+ * Arguments before every subcommand: no index refresh writes, hooks, or
+ * filesystem monitor. Paths are emitted as UTF-8 instead of octal-escaped
+ * quoted strings so non-ASCII names (common on Windows) round-trip intact.
+ */
+const GIT_PREFIX = ['--no-optional-locks', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'core.quotepath=false']
 
 /** A scrubbed Git environment: no prompts, no lazy fetches, stable C locale. */
 const GIT_ENV = {
@@ -215,6 +219,32 @@ function parseLog(text) {
   return commits
 }
 
+/**
+ * Parse `--numstat -z` records (`<added>\t<deleted>\t<path>` separated by NUL).
+ *
+ * NUL-delimited output carries the raw UTF-8 path, including spaces and tabs,
+ * so it needs no quote or octal escaping and is safe on every platform.
+ */
+function parseNumstat(output) {
+  const files = []
+  for (const record of output.split('\u0000')) {
+    if (record === '') continue
+    const first = record.indexOf('\t')
+    const second = first === -1 ? -1 : record.indexOf('\t', first + 1)
+    if (second === -1) continue
+    const addedText = record.slice(0, first)
+    const removedText = record.slice(first + 1, second)
+    const added = addedText === '-' ? null : Number.parseInt(addedText, 10)
+    const removed = removedText === '-' ? null : Number.parseInt(removedText, 10)
+    files.push({
+      path: record.slice(second + 1),
+      additions: Number.isFinite(added) ? added : null,
+      deletions: Number.isFinite(removed) ? removed : null,
+    })
+  }
+  return files
+}
+
 /** One commit's metadata, numstat and patch. */
 async function readCommit(root, hash) {
   const meta = (await git(root, ['show', '-s', `--format=%H${FS}%P${FS}%an${FS}%ae${FS}%at${FS}%s`, hash])).trim()
@@ -222,26 +252,18 @@ async function readCommit(root, hash) {
   const parents = (metaFields[1] ?? '') === '' ? [] : metaFields[1].trim().split(' ').filter(Boolean)
   let numstat = ''
   try {
-    numstat = await git(root, ['show', '--numstat', '--format=', '--no-renames', hash])
+    numstat = await git(root, ['show', '--numstat', '-z', '--format=', '--no-renames', hash])
   } catch (_noStat) {
     numstat = ''
   }
   if (numstat.trim() === '' && parents.length > 0) {
     try {
-      numstat = await git(root, ['diff', '--numstat', '--no-renames', `${hash}^`, hash])
+      numstat = await git(root, ['diff', '--numstat', '-z', '--no-renames', `${hash}^`, hash])
     } catch (_noStat) {
       numstat = ''
     }
   }
-  const files = []
-  for (const line of numstat.split('\n')) {
-    if (line.trim() === '') continue
-    const parts = line.split('\t')
-    if (parts.length < 3) continue
-    const added = parts[0] === '-' ? null : Number.parseInt(parts[0], 10)
-    const removed = parts[1] === '-' ? null : Number.parseInt(parts[1], 10)
-    files.push({ path: parts[2], additions: Number.isFinite(added) ? added : null, deletions: Number.isFinite(removed) ? removed : null })
-  }
+  const files = parseNumstat(numstat)
   let patch = ''
   try {
     patch = await git(root, ['show', '--patch', '--format=', '--no-color', '--no-ext-diff', '--no-renames', hash])
@@ -437,10 +459,26 @@ async function receiveWrite(res, req, root) {
   })
 }
 
-/** Repo-relative POSIX path when `target` sits inside `root`, else null. */
-function relativePath(root, target) {
-  const value = relative(root, target)
-  if (value === '' || value.startsWith('..') || isAbsolute(value)) return null
+/**
+ * Canonical spelling of `value`: realpath resolves 8.3 short names, symlinks,
+ * drive-letter case and separators; a missing path keeps its resolved form.
+ */
+async function canonicalPath(value) {
+  try {
+    return await realpath(value)
+  } catch (_missing) {
+    return resolve(value)
+  }
+}
+
+/** Repo-relative POSIX path (`''` for the root) when inside `root`, else null. */
+async function relativePath(root, target) {
+  // Git prints its toplevel with forward slashes and the OS long-name spelling
+  // (`C:/Users/...`), while a Session may hand us a short (`C:\Users\ADMINI~1\...`)
+  // or differently-cased path. Compare real paths, never raw spellings.
+  const [base, path] = await Promise.all([canonicalPath(root), canonicalPath(target)])
+  const value = relative(base, path)
+  if (value === '..' || value.startsWith(`..${sep}`) || isAbsolute(value)) return null
   return value.split(sep).join('/')
 }
 
@@ -464,7 +502,7 @@ async function sendFileDiff(res, root, rel) {
     send(res, 200, { repo: false, tracked: false, hunks: [] })
     return
   }
-  const relative = relativePath(repo, found.target)
+  const relative = await relativePath(repo, found.target)
   if (relative === null) { send(res, 200, { repo: false, tracked: false, hunks: [] }); return }
   let tracked = true
   try {
@@ -506,10 +544,12 @@ async function sendFileDiff(res, root, rel) {
 async function readStatusTree(dir) {
   try {
     const root = await requireRepository(dir)
-    const relative = relativePath(root, resolve(dir))
+    const offset = await relativePath(root, resolve(dir))
+    // The requested directory is not inside the repository Git named (an odd
+    // alias, say); treat it like a plain container directory, not as the root.
+    if (offset === null) throw new Error('workspace path is outside the repository')
     const files = await readStatus(root)
-    if (relative === null) return files
-    const prefix = offset === '' ? '' : `${offset.split(sep).join('/')}/`
+    const prefix = offset === '' ? '' : `${offset}/`
     return files
       .filter((file) => prefix === '' || file.path.startsWith(prefix))
       .map((file) => ({ ...file, path: prefix === '' ? file.path : file.path.slice(prefix.length) }))
@@ -560,15 +600,15 @@ async function readStatusTree(dir) {
  */
 async function ignoredPathsIn(dir) {
   const root = await requireRepository(dir)
-  const offset = relative(root, resolve(dir))
-  if (offset.startsWith('..') || isAbsolute(offset)) return { ok: false, repo: true, dirs: [] }
+  const offset = await relativePath(root, resolve(dir))
+  if (offset === null) return { ok: false, repo: true, dirs: [], files: [] }
   let output
   try {
     output = await git(root, ['status', '--porcelain=v1', '-z', '--ignored=matching'])
   } catch (_statusFailed) {
-    return { ok: false, repo: true, dirs: [] }
+    return { ok: false, repo: true, dirs: [], files: [] }
   }
-  const prefix = offset === '' ? '' : `${offset.split(sep).join('/')}/`
+  const prefix = offset === '' ? '' : `${offset}/`
   const dirs = new Set()
   const files = new Set()
   for (const entry of output.split('\u0000')) {
