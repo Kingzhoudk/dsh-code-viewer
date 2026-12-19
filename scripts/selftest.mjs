@@ -498,7 +498,11 @@ try {
         sessions: {},
         remote: { workspaceFiles: {} },
       }
-      loaded[0].factory((id) => { if (id === 'react') return stub; throw new Error(`unexpected require: ${id}`) }).apply(pluginCtx)
+      loaded[0].factory((id) => {
+        if (id === 'react') return stub
+        if (id === '@deepseek-ai/dsh-client-ui-sidebar-terminal/client') return { apply() {}, inject: ['slots', 'webTerminals'] }
+        throw new Error(`unexpected require: ${id}`)
+      }).apply(pluginCtx)
       assert.equal(typeof Panel, 'function')
       const props = {
         t: (key) => key,
@@ -642,6 +646,25 @@ try {
       assert.deepEqual(menuFor('a b'), {
         source: 'reference', ref: '@"a b/"', label: 'a b/', appearance: 'folder', clipboardText: '@"a b/"',
       })
+
+      // DSH 0.3.0-rc.4 registers its terminal UI in a slot but exports only
+      // apply/inject from the client entry. Without LazyTerminalBody the dock
+      // must drive webTerminals itself instead of offering the unavailable notice.
+      pluginCtx.get = (service) => (service === 'webTerminals' ? { view() {}, close() {} } : undefined)
+      try {
+        const dockTree = render([...baseStates])
+        const dockNode = collect(dockTree, node => typeof node.type === 'function' && node.type.name === 'TerminalDock')[0]
+        assert.ok(dockNode, 'the panel renders the command-line dock')
+        const chosen = dockNode.type(dockNode.props)
+        assert.equal(typeof chosen.type, 'function')
+        assert.equal(chosen.type.name, 'LegacyTerminalDock', 'hosts without LazyTerminalBody use the bundled xterm/text dock')
+        const fallbackTree = chosen.type(chosen.props)
+        assert.equal(fallbackTree.props.className, 'dcv-term')
+        assert.equal(fallbackTree.props['data-code-viewer-terminal'], 'idle')
+        assert.ok(countClass(fallbackTree, 'dcv-termScreen') > 0, 'fallback dock renders the text terminal surface')
+      } finally {
+        delete pluginCtx.get
+      }
 
       // Windows working directories: drive-letter path with backslashes.
       const winProps = {

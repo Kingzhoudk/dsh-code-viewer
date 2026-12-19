@@ -17,11 +17,13 @@
  * once it is open, inserts an `@file` reference for the file on screen into
  * the composer at the caret.
  *
- * The bundle is plain JavaScript: React comes from the browser module table,
- * styles are component-owned CSS using only `--dsw-*` theme tokens. The one
- * Harness client package it embeds is the shipped sidebar terminal UI
- * (`@deepseek-ai/dsh-client-ui-sidebar-terminal`), resolved through the module
- * table; hosts that do not export it fall back to opening the terminal tab.
+ * The bundle is plain JavaScript: React comes from the browser module table and
+ * styles are component-owned CSS using only `--dsw-*` theme tokens. The command
+ * line embeds the shipped sidebar terminal UI
+ * (`@deepseek-ai/dsh-client-ui-sidebar-terminal`) when the host exports it from
+ * its client entry; hosts that only register it in a slot (DSH 0.3.0-rc.4)
+ * fall back to the bundled xterm runtime driving the same `ctx.webTerminals`
+ * PTY service, and finally to opening the built-in terminal tab.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-code-viewer',
@@ -162,6 +164,20 @@ window.__ModuleLoader__.load({
       'term.resize': 'Drag to resize the command line',
       'term.openBuiltin': 'Open the built-in terminal tab',
       'term.openFailed': 'The built-in terminal is not available',
+      'term.placeholder': 'Type a command and press Enter',
+      'term.clear': 'Clear',
+      'term.interrupt': 'Interrupt',
+      'term.phase.idle': 'starting',
+      'term.phase.loading': 'loading',
+      'term.phase.creating': 'starting',
+      'term.phase.connecting': 'connecting',
+      'term.phase.connected': 'connected',
+      'term.phase.disconnected': 'disconnected',
+      'term.phase.closing': 'closing',
+      'term.phase.closed': 'closed',
+      'term.phase.failed': 'failed',
+      'term.phase.unavailable': 'terminal unavailable',
+      'term.retry': 'Retry',
       'command.toggleTerminal': 'Toggle the command line',
       'tree.resize': 'Drag to resize the file tree',
       'tab.search': 'Search',
@@ -336,6 +352,20 @@ window.__ModuleLoader__.load({
       'term.resize': '拖拽调整命令行高度',
       'term.openBuiltin': '在自带终端标签中打开',
       'term.openFailed': '自带终端当前不可用',
+      'term.placeholder': '输入命令后回车',
+      'term.clear': '清空',
+      'term.interrupt': '中断',
+      'term.phase.idle': '启动中',
+      'term.phase.loading': '加载中',
+      'term.phase.creating': '创建中',
+      'term.phase.connecting': '连接中',
+      'term.phase.connected': '已连接',
+      'term.phase.disconnected': '已断开',
+      'term.phase.closing': '关闭中',
+      'term.phase.closed': '已关闭',
+      'term.phase.failed': '连接失败',
+      'term.phase.unavailable': '终端不可用',
+      'term.retry': '重试',
       'command.toggleTerminal': '切换命令行',
       'tree.resize': '拖拽调整文件树宽度',
       'tab.search': '搜索',
@@ -629,6 +659,24 @@ window.__ModuleLoader__.load({
 .dcv-termHead { display: flex; align-items: center; gap: 6px; padding: 3px 8px;
   border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .dcv-termTitle { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.dcv-termPhase { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-left: auto; white-space: nowrap; }
+.dcv-termError { display: flex; align-items: center; gap: 8px; padding: 4px 8px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-state-error-primary);
+  font-size: 13px; }
+.dcv-termErrorMessage { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.dcv-termBody { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 8px; }
+.dcv-termScreen { margin: 0; font-family: ${MONO}; font-size: 13.5px; line-height: 21px;
+  white-space: pre-wrap; word-break: break-word; color: var(--dsw-alias-label-primary); }
+.dcv-termXterm { flex: 1 1 auto; min-height: 0; padding: 2px 6px 4px; overflow: hidden;
+  background: var(--dsw-alias-bg-layer-1); }
+.dcv-termXterm .xterm { height: 100%; }
+.dcv-termXterm .xterm-viewport { background: transparent !important; }
+.dcv-termInput { display: flex; align-items: center; gap: 6px; padding: 3px 8px;
+  border-top: 1px solid var(--dsw-alias-border-l1); }
+.dcv-termPrompt { color: var(--dsw-alias-brand-primary); font-family: ${MONO}; font-size: 14px; }
+.dcv-termField { flex: 1 1 auto; min-width: 0; border: none; outline: none; background: transparent;
+  color: var(--dsw-alias-label-primary); font-family: ${MONO}; font-size: 14px; padding: 3px 0; }
 .dcv-termHost { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .dcv-termHost > [data-sidebar-terminal] { flex: 1 1 auto; min-height: 0; }
 .dcv-termFallback { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center;
@@ -1000,6 +1048,20 @@ window.__ModuleLoader__.load({
     /** The same-origin URL that streams one image out of the session directory. */
     function imageUrlOf(cwd, relPath) {
       return `${API}/file?path=${encodeURIComponent(cwd)}&rel=${encodeURIComponent(relPath)}`
+    }
+
+    /** Lazily load the vendored xterm runtime and stylesheet. */
+    let xtermPromise = null
+    function loadXterm() {
+      if (xtermPromise !== null) return xtermPromise
+      xtermPromise = (async () => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = `${API}/asset?name=xterm.css`
+        document.head.appendChild(link)
+        return import(`${API}/asset?name=xterm.mjs`)
+      })()
+      return xtermPromise
     }
 
     const WORDS = {
@@ -1722,6 +1784,49 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'dcv-md' }, blocks.map((block, index) => renderBlock(block, index)))
     }
 
+    /** Strip ANSI escapes and non-printing control bytes from terminal output. */
+    function stripAnsiSequences(text) {
+      return String(text)
+        .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/gu, '')
+        .replace(/\u001b[P^_][^\u001b]*\u001b\\/gu, '')
+        .replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu, '')
+        .replace(/\u001b[@-_]/gu, '')
+        .replace(/[\u0000-\u0007\u000b\u000c\u000e-\u001f\u007f]/gu, '')
+    }
+
+    /** One snapshot screen as text lines plus the cursor at the last line. */
+    function splitScreen(screen) {
+      const lines = stripAnsiSequences(screen).replace(/\r\n/gu, '\n').split('\n')
+      const last = lines[lines.length - 1]
+      return { lines, cursor: { row: lines.length - 1, column: last.length } }
+    }
+
+    /**
+     * Apply one output chunk to a text buffer with a cursor, so `\r` returns to
+     * column 0 (progress bars, prompt redraws) without erasing what precedes it,
+     * and later characters overwrite the current line in place.
+     */
+    function applyTerminalOutput(lines, cursor, chunk) {
+      const next = lines.length === 0 ? [''] : lines.slice()
+      let row = cursor !== undefined && cursor.row < next.length ? cursor.row : next.length - 1
+      let column = cursor !== undefined && cursor.row === row ? cursor.column : next[row].length
+      for (const char of stripAnsiSequences(chunk)) {
+        if (char === '\n') {
+          row += 1
+          if (row >= next.length) next.push('')
+          column = 0
+          continue
+        }
+        if (char === '\r') { column = 0; continue }
+        if (char === '\b') { column = Math.max(0, column - 1); continue }
+        const line = next[row]
+        next[row] = line.slice(0, column) + char + line.slice(column + 1)
+        column += 1
+        if (next[row].length > 4000) { next[row] = next[row].slice(-4000); column = Math.min(column, next[row].length) }
+      }
+      return { lines: next, cursor: { row, column } }
+    }
+
     /** Ancestor directories of changed files, so collapsed folders can show a dot. */
     function changedDirectories(paths) {
       const dirs = new Set()
@@ -2357,13 +2462,333 @@ window.__ModuleLoader__.load({
         return h(TerminalSurface, { useTabInfo, useTerminal, useTheme: themeHook, view, t: terminalT })
       }
 
-      /** Bottom command-line dock: embeds the shipped terminal UI, or offers the built-in tab. */
+      function LegacyTerminalDock(props) {
+        const t = props.t
+        const { sessionId } = props
+        const [phase, setPhase] = useState('idle')
+        const [lines, setLines] = useState([''])
+        const [draft, setDraft] = useState('')
+        const [error, setError] = useState(null)
+        const [xtermModule, setXtermModule] = useState(null)
+        const [attempt, setAttempt] = useState(0)
+        const identityRef = useRef({ key: 'code-viewer', content: 'code-viewer://terminal', service: null })
+        const retryRef = useRef(null)
+
+        /** The Host terminal id survives page reloads; reattaching avoids a new PTY each time. */
+        const savedTerminalId = () => {
+          try { return window.localStorage.getItem(`codeide.terminal.${sessionId}`) || undefined } catch (_noStorage) { return undefined }
+        }
+        const rememberTerminalId = (id) => {
+          try { window.localStorage.setItem(`codeide.terminal.${sessionId}`, id) } catch (_noStorage) { /* private mode */ }
+        }
+        const forgetTerminalId = () => {
+          try { window.localStorage.removeItem(`codeide.terminal.${sessionId}`) } catch (_noStorage) { /* private mode */ }
+        }
+        const bufferRef = useRef({ lines: [''], cursor: { row: 0, column: 0 } })
+        const viewRef = useRef(null)
+        const pendingRef = useRef([])
+        const revisionRef = useRef(0)
+        const sizeRef = useRef({ cols: 0, rows: 0 })
+        const historyRef = useRef({ items: [], index: 0 })
+        const bodyRef = useRef(null)
+        const hostRef = useRef(null)
+        const terminalRef = useRef(null)
+
+        useEffect(() => {
+          const webTerminals = typeof ctx.get === 'function' ? ctx.get('webTerminals') : undefined
+          if (webTerminals === undefined || webTerminals === null || typeof webTerminals.view !== 'function') {
+            setPhase('unavailable')
+            return undefined
+          }
+          const key = attempt === 0 ? 'code-viewer' : `code-viewer-${attempt}`
+          const content = attempt === 0 ? 'code-viewer://terminal' : `code-viewer://terminal/${attempt}`
+          identityRef.current = { key, content, service: webTerminals }
+          let view
+          try {
+            view = webTerminals.view(sessionId, key, content, attempt === 0 ? savedTerminalId() : undefined)
+          } catch (failure) {
+            setPhase('failed')
+            setError(failure instanceof Error ? failure.message : String(failure))
+            return undefined
+          }
+          viewRef.current = view
+          revisionRef.current = 0
+          bufferRef.current = { lines: [''], cursor: { row: 0, column: 0 } }
+          let sawSnapshot = false
+          let retryTimer = null
+          const sync = () => {
+            const state = view.state.getSnapshot()
+            setPhase(state.phase)
+            setError(state.error === undefined || state.error === null ? null : state.error)
+            if (state.info !== undefined && state.info !== null && typeof state.info.id === 'string' && state.info.id !== '') {
+              rememberTerminalId(state.info.id)
+            }
+            // A remembered terminal that no longer exists must not be retried as-is.
+            if (state.phase === 'failed') forgetTerminalId()
+            // One quiet retry: a first attach can lose a race with the Host.
+            if (state.phase === 'failed' && attempt === 0 && retryTimer === null && retryRef.current !== null) {
+              retryTimer = window.setTimeout(() => { retryRef.current() }, 1500)
+            }
+            if (state.writable === true && pendingRef.current.length > 0) {
+              const queued = pendingRef.current
+              pendingRef.current = []
+              for (const data of queued) view.write(data)
+            }
+            const render = state.render
+            if (render === undefined || render === null || render.revision <= revisionRef.current) return
+            revisionRef.current = render.revision
+            if (render.frame.type === 'snapshot') {
+              bufferRef.current = splitScreen(render.frame.screen)
+              sawSnapshot = true
+            } else if (sawSnapshot) {
+              bufferRef.current = applyTerminalOutput(bufferRef.current.lines, bufferRef.current.cursor, render.frame.data)
+            } else {
+              return
+            }
+            const terminal = terminalRef.current
+            if (terminal !== null) {
+              const payload = render.frame.type === 'snapshot' ? render.frame.screen : render.frame.data
+              if (render.frame.type === 'snapshot') terminal.reset()
+              terminal.write(payload, () => { view.acknowledge(render.revision) })
+              if (bufferRef.current.lines.length > 2500) {
+                bufferRef.current = { lines: bufferRef.current.lines.slice(-2500), cursor: { row: 0, column: 0 } }
+              }
+              return
+            }
+            if (bufferRef.current.lines.length > 2500) {
+              const dropped = bufferRef.current.lines.length - 2500
+              bufferRef.current = {
+                lines: bufferRef.current.lines.slice(-2500),
+                cursor: { row: Math.max(0, bufferRef.current.cursor.row - dropped), column: bufferRef.current.cursor.column },
+              }
+            }
+            setLines(bufferRef.current.lines.slice())
+            view.acknowledge(render.revision)
+          }
+          const unsubscribe = view.state.subscribe(sync)
+          const detach = view.mount()
+          sync()
+          return () => {
+            if (retryTimer !== null) window.clearTimeout(retryTimer)
+            unsubscribe()
+            detach()
+            viewRef.current = null
+          }
+        }, [sessionId, attempt])
+
+        /** Replace a failed terminal view with a fresh one. */
+        const retryTerminal = useCallback(() => {
+          const { key, content, service } = identityRef.current
+          try {
+            if (service !== null && typeof service.close === 'function') service.close(sessionId, key, content)
+          } catch (_closeFailed) { /* the view may never have reached the Host */ }
+          setError(null)
+          setAttempt(value => value + 1)
+        }, [sessionId])
+        retryRef.current = retryTerminal
+
+        // Prefer the real terminal component: xterm plus this plugin's PTY
+        // stream. Environments without ResizeObserver/matchMedia keep the text
+        // renderer, which is also the SSR and test path.
+        useEffect(() => {
+          if (typeof ResizeObserver !== 'function' || typeof window.matchMedia !== 'function') return undefined
+          let live = true
+          loadXterm().then((module) => {
+            if (live && module !== null && typeof module.Terminal === 'function') setXtermModule(module)
+          }).catch(() => { /* keep the text renderer when the asset cannot load */ })
+          return () => { live = false }
+        }, [])
+
+        useEffect(() => {
+          if (xtermModule === null) return undefined
+          const host = hostRef.current
+          if (host === null) return undefined
+          const view = viewRef.current
+          const style = window.getComputedStyle(host)
+          let term
+          try {
+            term = new xtermModule.Terminal({
+              fontFamily: MONO,
+              fontSize: 13.5,
+              lineHeight: 1.2,
+              scrollback: 2000,
+              cursorBlink: true,
+              convertEol: false,
+              theme: {
+                background: style.backgroundColor,
+                foreground: style.color,
+                selectionBackground: 'rgba(125, 150, 255, 0.28)',
+              },
+            })
+            term.open(host)
+          } catch (_noTerminal) {
+            setXtermModule(null)
+            return undefined
+          }
+          terminalRef.current = term
+          if (bufferRef.current.lines.join('') !== '') term.write(bufferRef.current.lines.join('\r\n'))
+          const dataDisposable = term.onData((data) => {
+            const target = viewRef.current
+            if (target === null) return
+            if (target.state.getSnapshot().writable === true) target.write(data)
+            else pendingRef.current.push(data)
+          })
+          const resizeDisposable = term.onResize(({ cols, rows }) => {
+            const target = viewRef.current
+            if (target !== null) target.resize(cols, rows)
+          })
+          const measure = () => {
+            const probe = document.createElement('span')
+            probe.textContent = 'W'.repeat(20)
+            probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font-family:${MONO};font-size:13.5px`
+            document.body.appendChild(probe)
+            const width = probe.getBoundingClientRect().width / 20
+            probe.remove()
+            const cell = width > 1 ? width : 7
+            const cols = Math.max(20, Math.floor((host.clientWidth - 12) / cell))
+            const rows = Math.max(4, Math.floor((host.clientHeight - 8) / 16))
+            if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows)
+          }
+          measure()
+          const observer = new ResizeObserver(measure)
+          observer.observe(host)
+          return () => {
+            observer.disconnect()
+            dataDisposable.dispose()
+            resizeDisposable.dispose()
+            if (view !== undefined && view !== null && revisionRef.current > 0) view.acknowledge(revisionRef.current)
+            terminalRef.current = null
+            term.dispose()
+          }
+        }, [xtermModule])
+
+        // Keep the PTY's width and height close to the rendered box.
+        useEffect(() => {
+          const measure = () => {
+            const view = viewRef.current
+            const box = bodyRef.current
+            if (view === null || box === null) return
+            const cols = Math.max(24, Math.floor(box.clientWidth / 7))
+            const rows = Math.max(6, Math.floor(box.clientHeight / 18))
+            if (cols === sizeRef.current.cols && rows === sizeRef.current.rows) return
+            sizeRef.current = { cols, rows }
+            view.resize(cols, rows)
+          }
+          measure()
+          window.addEventListener('resize', measure)
+          return () => { window.removeEventListener('resize', measure) }
+        }, [])
+
+        // Follow the tail.
+        useEffect(() => {
+          const box = bodyRef.current
+          if (box !== null) box.scrollTop = box.scrollHeight
+        }, [lines])
+
+        const send = (data) => {
+          const view = viewRef.current
+          if (view === null) return
+          if (view.state.getSnapshot().writable === true) view.write(data)
+          else pendingRef.current.push(data)
+        }
+
+        const submit = () => {
+          if (draft === '') return
+          const history = historyRef.current
+          history.items.push(draft)
+          if (history.items.length > 200) history.items = history.items.slice(-200)
+          history.index = history.items.length
+          setDraft('')
+          send(`${draft}\r`)
+        }
+
+        const phaseKey = `term.phase.${phase}`
+        return h('div', { className: 'dcv-term', 'data-code-viewer-terminal': phase },
+          h('div', { className: 'dcv-termHead' },
+            h(IconTerminal, { size: 13 }),
+            h('span', { className: 'dcv-termTitle' }, t('term.title')),
+            h('span', { className: 'dcv-termPhase', title: error === null ? undefined : String(error) }, t(phaseKey)),
+            h('button', {
+              type: 'button', className: 'dcv-tool dcv-mini', title: t('term.openBuiltin'),
+              onClick: () => {
+                try {
+                  ctx.sidebarRight.openTab('terminal')
+                } catch (_noTerminalTab) { /* the terminal bundle is not mounted */ }
+              },
+            }, h(IconExternal, { size: 13 })),
+            h('button', {
+              type: 'button', className: 'dcv-tool dcv-mini', title: t('term.clear'),
+              onClick: () => {
+                bufferRef.current = { lines: [''], cursor: { row: 0, column: 0 } }
+                setLines([''])
+                if (terminalRef.current !== null) terminalRef.current.clear()
+              },
+            }, h('span', null, t('term.clear'))),
+            h('button', {
+              type: 'button', className: 'dcv-tool dcv-mini', title: t('term.interrupt'),
+              onClick: () => { send('\u0003') },
+            }, h('span', null, t('term.interrupt'))),
+            h('button', {
+              type: 'button', className: 'dcv-tool dcv-mini', title: t('term.close'),
+              onClick: () => { if (typeof props.onClose === 'function') props.onClose() },
+            }, h(IconClose, { size: 13 }))),
+          phase === 'failed' || phase === 'disconnected'
+            ? h('div', { className: 'dcv-termError' },
+              h('span', { className: 'dcv-termErrorMessage' },
+                error === null ? t('term.phase.failed') : `${t('term.phase.failed')}: ${error}`),
+              h('button', {
+                type: 'button', className: 'dcv-tab',
+                onClick: () => { retryTerminal() },
+              }, t('term.retry')))
+            : null,
+          xtermModule === null
+            ? h('div', { className: 'dcv-termBody', ref: bodyRef },
+              h('pre', { className: 'dcv-termScreen' }, lines.join('\n')))
+            : h('div', { className: 'dcv-termXterm', ref: hostRef }),
+          xtermModule !== null ? null : h('div', { className: 'dcv-termInput' },
+            h('span', { className: 'dcv-termPrompt' }, '$'),
+            h('input', {
+              className: 'dcv-termField',
+              value: draft,
+              spellCheck: false,
+              autoComplete: 'off',
+              placeholder: t('term.placeholder'),
+              'aria-label': t('term.title'),
+              onChange: (event) => { setDraft(event.target.value) },
+              onKeyDown: (event) => {
+                if (event.key === 'Enter') { event.preventDefault(); submit(); return }
+                if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                  event.preventDefault()
+                  const history = historyRef.current
+                  if (history.items.length === 0) return
+                  const step = event.key === 'ArrowUp' ? -1 : 1
+                  history.index = Math.max(0, Math.min(history.items.length, history.index + step))
+                  setDraft(history.index >= history.items.length ? '' : history.items[history.index])
+                  return
+                }
+                if (event.key === 'c' && (event.ctrlKey || event.metaKey)) {
+                  event.preventDefault()
+                  send('\u0003')
+                }
+              },
+            })))
+      }
+
+      /**
+       * Bottom command-line dock. Preference order: the host's exported
+       * LazyTerminalBody, the bundled xterm renderer over ctx.webTerminals,
+       * then a notice offering the built-in terminal tab.
+       */
       function TerminalDock(props) {
         const t = props.t
         const { sessionId } = props
         const webTerminals = typeof ctx.get === 'function' ? ctx.get('webTerminals') : undefined
-        const canEmbed = TerminalSurface !== null && webTerminals !== undefined && webTerminals !== null
-          && typeof webTerminals.view === 'function'
+        const hasLiveService = webTerminals !== undefined && webTerminals !== null && typeof webTerminals.view === 'function'
+        const canEmbed = TerminalSurface !== null && hasLiveService
+        // Hosts such as DSH 0.3.0-rc.4 register their terminal UI in a slot but do
+        // not export it from the client entry. Keep the command line usable there
+        // by driving the same webTerminals service ourselves.
+        if (!canEmbed && hasLiveService) return h(LegacyTerminalDock, props)
         const openBuiltin = typeof props.onOpenBuiltin === 'function'
           ? props.onOpenBuiltin
           : () => {

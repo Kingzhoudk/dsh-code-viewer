@@ -30,7 +30,7 @@
   - **其余常用语言**：C、C++、C#、Java、Kotlin、Scala、Go、Rust、Swift、Dart、PHP、Perl、Lua、R、Julia、Haskell、Elixir、Erlang、Clojure、Elm、F#、OCaml、Nim、Zig、Solidity、Groovy、HCL/Terraform、Nix、PowerShell、Batch、Assembly、Vim script、TeX、Protobuf、GraphQL、CMake、Makefile、Dockerfile、Diff/Patch、HTML/XML/Vue/Svelte（标记语法单独扫描：标签、属性、注释、字符串）。
   - 语言识别按扩展名与特殊文件名（`Dockerfile`、`Makefile`、`CMakeLists.txt` 等），`.h` 按 C++、`.mm/.m` 按 C 处理。
 - **Git 图谱**（只读）：全部分支的提交泳道图、分支/标签装饰、作者与时间；点任一提交进入该提交的**可点击改动文件列表**，下方按 `修改前 / 修改后` 分栏对比选中文件（默认选中第一个文件，点击其他文件即切换），可返回图谱。
-- **命令行分栏**（默认打开，可收起）：面板底部内嵌 Harness **自带终端组件**（`@deepseek-ai/dsh-client-ui-sidebar-terminal` 导出的 `LazyTerminalBody`），通过 `ctx.webTerminals` 驱动同一个 Host PTY 栈。xterm、跟随应用主题的字体/配色、IME、重连/只读、Agent 终端交接都与自带终端标签一致，只是宿主换成 CodeIDE 的分栏：终端视图 key 为 `code-viewer`，Host terminal id 记在 `localStorage`（`codeide.terminal.<sessionId>`），刷新页面后重连同一个 shell。分栏头部的按钮可在自带终端标签中打开同一个入口，或收起分栏（收起只断开视图，shell 进程保留，重新展开即恢复）；标题栏的终端按钮和命令面板里的「切换命令行」控制分栏显隐。宿主未导出该组件或终端服务不可用时，分栏回退为提示 + 打开自带终端标签的按钮。
+- **命令行分栏**（默认打开，可收起）：面板底部内嵌 Harness **自带终端组件**（`@deepseek-ai/dsh-client-ui-sidebar-terminal` 导出的 `LazyTerminalBody`），通过 `ctx.webTerminals` 驱动同一个 Host PTY 栈。xterm、跟随应用主题的字体/配色、IME、重连/只读、Agent 终端交接都与自带终端标签一致，只是宿主换成 CodeIDE 的分栏：终端视图 key 为 `code-viewer`，Host terminal id 记在 `localStorage`（`codeide.terminal.<sessionId>`），刷新页面后重连同一个 shell。宿主的客户端入口没有导出 `LazyTerminalBody`（例如 DSH 0.3.0-rc.4 只在 slot 中注册、入口仅导出 `apply`/`inject`）时，分栏自动改用随包附带的 xterm 运行时直接驱动 `ctx.webTerminals`，xterm 资源不可用时退到纯文本渲染；只有在终端服务本身不可用时才回退为提示 + 打开自带终端标签的按钮。分栏头部的按钮可在自带终端标签中打开同一个入口，或收起分栏（收起只断开视图，shell 进程保留，重新展开即恢复）；标题栏的终端按钮和命令面板里的「切换命令行」控制分栏显隐。
 - **可拖拽布局**：文件树与内容之间、内容与命令行之间各有一条分隔条，可左右/上下拖拽调整大小（树 140px 起、命令行 110px 起，按面板尺寸自动限幅）。
 - **一键引用**（同一个键两种行为，`Ctrl+L` 与 `Ctrl+Shift+L` **都绑定**此功能）：
   - 面板未打开：打开该标签页并聚焦；
@@ -69,7 +69,7 @@ https://github.com/material-extensions/vscode-material-icon-theme）的官方素
 
 ## 安装
 
-需要 DSH `>=0.2.2-rc.1 <0.3.0 || >=0.3.0-rc.1 <0.4.0`（已验证 0.2.2 与 0.3.0-rc.3；0.3 起内嵌终端组件需宿主导出，未导出时回退到自带终端标签按钮）。从 GitHub 安装：
+需要 DSH `>=0.2.2-rc.1 <0.3.0 || >=0.3.0-rc.1 <0.4.0`（已验证 0.2.2、0.3.0-rc.3 与 0.3.0-rc.4；宿主导出 `LazyTerminalBody` 时内嵌自带组件，未导出时改用随包的 xterm 命令行）。从 GitHub 安装：
 
 ```sh
 dsh plugin add github:Kingzhoudk/dsh-code-viewer
@@ -100,7 +100,7 @@ node scripts/selftest.mjs
 - 替换只有「全部替换」与「单文件替换」，没有逐处跳过/逐个确认。
 - 搜索优先用系统 `rg`（因此尊重 `.gitignore`）；没有 `rg` 或调用失败时回退到内置 Node 走查，回退实现只按固定忽略目录跳过。
 - Markdown 渲染器是内置的轻量实现：支持标题/段落/粗斜体/删除线/行内代码/列表/引用/分隔线/链接/围栏代码块，不支持表格、脚注、原始 HTML、任务列表勾选与图片加载。
-- 命令行分栏内嵌自带终端组件依赖宿主 DSH 的 `ui-sidebar-terminal` 包从客户端入口导出 `LazyTerminalBody`（`dsh.client.external` 已声明 `@deepseek-ai/dsh-client-ui-sidebar-terminal/client`，加载顺序由宿主模块图保证）。旧版 DSH 未导出该组件时分栏回退为「自带终端当前不可用」提示与「在自带终端标签中打开」按钮。
+- 命令行分栏优先内嵌宿主 DSH 从客户端入口导出的 `LazyTerminalBody`（`dsh.client.external` 已声明 `@deepseek-ai/dsh-client-ui-sidebar-terminal/client`）。DSH 0.3.0-rc.4 的该入口只导出 `apply`/`inject`，组件仅注册在 slot 内，因此分栏改用随包附带的 xterm 运行时直接调用 `ctx.webTerminals`（与自带终端使用同一个 PTY 栈，视图 key 为 `code-viewer`）；xterm 资源不可用时退到纯文本命令行。宿主也未提供 `webTerminals` 服务时，分栏显示「自带终端当前不可用」提示与「在自带终端标签中打开」按钮。
 - 模型侧的 `bash` 工具是**面向模型的工具调用**（带沙箱与审批语义），不能嵌进 UI；分栏和自带终端标签里跑的是同一台机器上的真实 shell，而不是模型工具。
 - 文件树不递归搜索（只有懒加载浏览）；根目录很大时首次展开较慢。
 - diff 只显示文本改动，二进制文件显示为 `±`。
