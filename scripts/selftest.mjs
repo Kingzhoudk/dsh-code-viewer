@@ -438,6 +438,8 @@ try {
       for (const service of ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs', 'shortcuts', 'sessions', 'remote']) {
         assert.ok(exported.inject.includes(service), `inject is missing ${service}`)
       }
+      assert.ok(exported.inject.includes('remote:workspaceFiles'),
+        'inject must use the colon associated-service key for workspaceFiles')
       const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
       assert.ok(manifest.dsh.client.external.includes('@deepseek-ai/dsh-client-ui-sidebar-terminal/client'),
         'client external must declare the shipped sidebar terminal UI')

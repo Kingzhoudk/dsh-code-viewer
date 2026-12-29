@@ -69,7 +69,7 @@ https://github.com/material-extensions/vscode-material-icon-theme）的官方素
 
 ## 安装
 
-需要 DSH `>=0.2.2-rc.1 <0.3.0 || >=0.3.0-rc.1 <0.4.0`（已验证 0.2.2、0.3.0-rc.3 与 0.3.0-rc.4；宿主导出 `LazyTerminalBody` 时内嵌自带组件，未导出时改用随包的 xterm 命令行）。从 GitHub 安装：
+需要 DSH `^0.4.0-rc.1`（已验证 0.4.0-rc.1；宿主导出 `LazyTerminalBody` 时内嵌自带组件，未导出时改用随包的 xterm 命令行）。从 GitHub 安装：
 
 ```sh
 dsh plugin add github:Kingzhoudk/dsh-code-viewer
@@ -109,7 +109,7 @@ node scripts/selftest.mjs
 ## 故障排查
 
 - 文件树出现红色「无法读取该目录」时，下面会直接给出 Host 的错误码与原文（例如 `gateway/bad-request`、`workspace-file/not-found`、`workspace-file/outside-workspace`），并带「重试」按钮。
-- 文件树根目录用的是会话的**绝对工作目录**（Host 的 `workspaceFiles.list` 拒绝空路径），若与工作区根目录不一致会自动改用相对形式重试一次。
+- 文件树根目录用的是会话的**绝对工作目录**（DSH 0.4 的 `workspaceFiles.list`/`read` 要求 `{ path }` 形式的绝对 `WorkspaceLocation`）。
 - 单次请求 12 秒（读文件 15 秒）未返回即转为可见错误，不会一直转圈。
 - 想对照：右侧栏自带的「Files」标签用的是同一套服务；如果它同样报错，问题在该会话的工作区解析，而不是本面板。
 

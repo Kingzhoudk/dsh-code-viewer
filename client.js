@@ -10,7 +10,7 @@
  *   | (lazy folders) | (line numbers, tokens) | diff |
  *   +----------------+------------------------------+
  *
- * File reads ride the shipped, session-authorized `remote.workspaceFiles`
+ * File reads ride the shipped, session-authorized `remote:workspaceFiles`
  * service. Git history rides this bundle's own read-only host route, and its
  * `/search`, `/files` and `/replace` endpoints back workspace search, quick
  * open and replace-all. One shortcut opens the page when it is closed and,
@@ -2276,12 +2276,12 @@ window.__ModuleLoader__.load({
 
     /** Tab body: the whole Code page. */
     function createPanel(ctx, faces) {
-      // Each Remote namespace is its own Cordis service (`remote.<namespace>`), and
-      // reaching one through `ctx.remote` needs that dotted key in `inject`; the
+      // Each Remote namespace is its own Cordis service (`remote:<namespace>`), and
+      // reaching one through `ctx.remote` needs that colon key in `inject`; the
       // direct lookup below is the same service by its exact key.
       const remoteFace = () => {
         try {
-          const namespace = ctx.get('remote.workspaceFiles')
+          const namespace = ctx.get('remote:workspaceFiles')
           if (namespace !== undefined && namespace !== null && typeof namespace.list === 'function') return namespace
         } catch (_guarded) { /* fall through to the nested access */ }
         try {
@@ -2950,7 +2950,7 @@ window.__ModuleLoader__.load({
           const remote = remoteFace()
           if (remote === undefined) return { ok: false, error: { code: 'workspace-file/unavailable' } }
           try {
-            const result = await remote.list(sessionId, target, abortRef.current === null ? undefined : abortRef.current.signal)
+            const result = await remote.list(sessionId, { path: target }, abortRef.current === null ? undefined : abortRef.current.signal)
             if (result === undefined || result === null) {
               return { ok: false, error: { code: 'bad-response', message: 'empty Remote result' } }
             }
@@ -2967,7 +2967,7 @@ window.__ModuleLoader__.load({
           try {
             const result = await remote.read(
               sessionId,
-              target,
+              { path: target },
               { offset: 1, limit: 3000 },
               abortRef.current === null ? undefined : abortRef.current.signal,
             )
@@ -2981,21 +2981,13 @@ window.__ModuleLoader__.load({
         }, [sessionId])
 
         /**
-         * List one directory through the Remote. The Host refuses an empty path
-         * (`gateway/bad-request`), so the root is the Session's absolute working
-         * directory. The workspace-relative form is retried once in case the
-         * Session directory differs from the resolved workspace root.
+         * List one directory through the Remote. The Host requires an absolute
+         * `WorkspaceLocation.path` (`gateway/bad-request` otherwise), so the root
+         * is the Session's absolute working directory.
          */
         const listDirectory = useCallback(async (dir) => {
           const absolute = joinPath(cwd, dir)
-          const first = await withTimeout(listRemote(absolute), 12000)
-          if (first.ok === true) return first
-          const relative = dir === '' ? '.' : dir
-          if (relative !== absolute) {
-            const second = await withTimeout(listRemote(relative), 12000)
-            if (second.ok === true) return second
-          }
-          return first
+          return withTimeout(listRemote(absolute), 12000)
         }, [cwd, listRemote])
 
         const loadDir = useCallback(async (dir) => {
@@ -5122,6 +5114,6 @@ window.__ModuleLoader__.load({
       }
     }
 
-    return { inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'shortcuts', 'sessions', 'remote', 'remote.workspaceFiles'], apply }
+    return { inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'shortcuts', 'sessions', 'remote', 'remote:workspaceFiles'], apply }
   },
 })
