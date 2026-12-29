@@ -41,7 +41,10 @@ window.__ModuleLoader__.load({
       }
     } catch (_noTerminalUi) { /* older hosts: the dock offers the built-in terminal tab instead */ }
 
-    const NS = 'codeViewer'
+    // DSH 0.4 ships the official @deepseek-ai/dsh-client-ui-code-viewer, which
+    // owns the `codeViewer` locale namespace. Keep this plugin's copy separate
+    // so both can load in the same client graph.
+    const NS = 'codeIde'
     const KIND = 'code'
     const ID = 'dsh-code-viewer'
     const API = '/plugins/code-viewer'

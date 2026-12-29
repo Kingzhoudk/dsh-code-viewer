@@ -480,9 +480,20 @@ try {
     try {
       vm.runInThisContext(code, { filename: 'client.js' })
       let Panel = null
+      // The built-in ui-code-viewer already owns `codeViewer`; a duplicate
+      // namespace+locale registration must fail here just as it does live.
+      const localePairs = new Set(['codeViewer:en', 'codeViewer:zh'])
       const pluginCtx = {
         effect(fn) { fn() },
-        locale: { register() {}, bind: () => (key) => key },
+        locale: {
+          register(ns, lang) {
+            const pair = `${ns}:${lang}`
+            if (localePairs.has(pair)) throw new Error(`locale namespace "${ns}" already has locale "${lang}"`)
+            localePairs.add(pair)
+            return () => { localePairs.delete(pair) }
+          },
+          bind: () => (key) => key,
+        },
         sidebarRightTabs: { register() {} },
         slots: {
           inject: (name, fn) => fn(),
@@ -506,6 +517,8 @@ try {
         throw new Error(`unexpected require: ${id}`)
       }).apply(pluginCtx)
       assert.equal(typeof Panel, 'function')
+      assert.ok(localePairs.has('codeIde:en') && localePairs.has('codeIde:zh'),
+        'the plugin registers its own codeIde locale namespace without colliding with the built-in codeViewer')
       const props = {
         t: (key) => key,
         sessionId: 's1',

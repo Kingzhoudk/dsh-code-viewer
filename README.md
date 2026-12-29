@@ -109,6 +109,7 @@ node scripts/selftest.mjs
 ## 故障排查
 
 - 文件树出现红色「无法读取该目录」时，下面会直接给出 Host 的错误码与原文（例如 `gateway/bad-request`、`workspace-file/not-found`、`workspace-file/outside-workspace`），并带「重试」按钮。
+- DSH 0.4 自带官方 `@deepseek-ai/dsh-client-ui-code-viewer`，它占用 `codeViewer` 语言命名空间；本插件使用独立的 `codeIde` 命名空间，两者可同时加载。
 - 文件树根目录用的是会话的**绝对工作目录**（DSH 0.4 的 `workspaceFiles.list`/`read` 要求 `{ path }` 形式的绝对 `WorkspaceLocation`）。
 - 单次请求 12 秒（读文件 15 秒）未返回即转为可见错误，不会一直转圈。
 - 想对照：右侧栏自带的「Files」标签用的是同一套服务；如果它同样报错，问题在该会话的工作区解析，而不是本面板。
